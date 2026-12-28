@@ -1,7 +1,7 @@
 {
   "domain": "wattmate",
   "name": "WattMate",
-  "after_dependencies": ["home_connect", "mobile_app", "nordpool"],
+  "after_dependencies": ["energy", "home_connect", "mobile_app", "nordpool"],
   "codeowners": ["@Sipper2901"],
   "config_flow": true,
   "dependencies": ["frontend", "http", "panel_custom", "websocket_api"],
