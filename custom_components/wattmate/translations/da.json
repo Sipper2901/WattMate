@@ -1,0 +1,103 @@
+{
+  "title": "WattMate",
+  "config": {
+    "step": {
+      "user": {
+        "title": "WattMate",
+        "description": "WattMate åbner i menuen til venstre, når du trykker Send. Vælg din elpris under tandhjulet."
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "price": {
+        "name": "Elpris nu"
+      },
+      "level": {
+        "name": "Prisniveau",
+        "state": {
+          "cheap": "Billig",
+          "normal": "Normal",
+          "dear": "Dyr"
+        }
+      },
+      "next": {
+        "name": "Næste planlagte start",
+        "state_attributes": {
+          "machine": {
+            "name": "Maskine"
+          }
+        }
+      },
+      "saved": {
+        "name": "Sparet denne måned",
+        "state_attributes": {
+          "measured": {
+            "name": "Målt"
+          },
+          "estimated": {
+            "name": "Skønnet"
+          }
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "not_loaded": {
+      "message": "WattMate er ikke sat op"
+    },
+    "gone": {
+      "message": "Maskinen findes ikke"
+    },
+    "many": {
+      "message": "Flere maskiner hedder det"
+    },
+    "no_time": {
+      "message": "Der er ingen kendte priser, der passer"
+    },
+    "time": {
+      "message": "Tidspunktet passer ikke"
+    },
+    "starter": {
+      "message": "Vælg først, hvad der starter maskinen"
+    }
+  },
+  "services": {
+    "get_best_time": {
+      "name": "Find billigste tid",
+      "description": "Svarer med det billigste tidspunkt at starte.",
+      "fields": {
+        "machine": {
+          "name": "Maskine",
+          "description": "Navnet i WattMate. Så bruges dens egne tal, og resten kan være tomt."
+        },
+        "hours": {
+          "name": "Timer",
+          "description": "Så længe varer det."
+        },
+        "kwh": {
+          "name": "kWh",
+          "description": "Så meget bruger det i alt."
+        },
+        "ready": {
+          "name": "Færdig senest",
+          "description": "Klokkeslæt."
+        }
+      }
+    },
+    "plan": {
+      "name": "Planlæg maskine",
+      "description": "Planlægger maskinen til det billigste tidspunkt.",
+      "fields": {
+        "machine": {
+          "name": "Maskine",
+          "description": "Navnet i WattMate."
+        },
+        "start_it": {
+          "name": "Start den selv",
+          "description": "Ellers får du kun en besked."
+        }
+      }
+    }
+  }
+}

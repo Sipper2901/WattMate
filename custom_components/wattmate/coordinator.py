@@ -1,0 +1,373 @@
+"""WattMate i Home Assistant: læser priser og målere, holder planerne og sender beskeder."""
+
+from __future__ import annotations
+
+import logging
+import math
+from datetime import date, datetime, timedelta
+from typing import Any
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import CALLBACK_TYPE, Event, EventStateChangedData, HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.event import async_track_state_change_event, async_track_time_change
+from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
+
+from .book import Book
+from .const import EVENT_DONE, SIGNAL, STARTED, STORAGE_KEY, STORAGE_VERSION
+from .prices import Prices, read
+
+_LOGGER = logging.getLogger(__name__)
+NORDPOOL = "nordpool:"  # Home Assistants egen Nord Pool har ingen liste i sensoren
+POWER = {"W": 1, "kW": 1000, "MW": 1_000_000}
+ENERGY = {"Wh": 0.001, "kWh": 1, "MWh": 1000}
+KEEP = timedelta(days=2)
+SAY = {
+    "start": ("Start {name} nu", "Start {name} now"),
+    "auto": ("{name} er startet", "{name} has started"),
+    "late": ("{name} blev ikke startet", "{name} was not started"),
+    "late_why": (
+        "Home Assistant var ikke i gang på det planlagte tidspunkt. Vælg et nyt.",
+        "Home Assistant wasn't running at the planned time. Choose a new one.",
+    ),
+    "failed": (
+        "Den kunne ikke startes fra Home Assistant. Start den selv.",
+        "It couldn't be started from Home Assistant. Start it yourself.",
+    ),
+    "cost": ("Den koster ca. {cost} nu", "It costs about {cost} now"),
+    "cheap": ("Nu er det billigst", "This is the cheapest time"),
+    "started": ("Startet", "Started"),
+    "done": ("{name} er færdig", "{name} is done"),
+    "used": ("Den brugte {kwh} kWh", "It used {kwh} kWh"),
+    "used_cost": ("Den brugte {kwh} kWh for {cost}", "It used {kwh} kWh for {cost}"),
+    "morning": ("Billigst strøm i dag: kl. {start}-{end}", "Cheapest power today: {start}-{end}"),
+    "morning_text": (
+        "{low} pr. kWh. Dyrest er kl. {top} med {high}.",
+        "{low} per kWh. The highest is at {top} with {high}.",
+    ),
+}
+
+type WattMateEntry = ConfigEntry[WattMate]
+
+
+class WattMate:
+    def __init__(self, hass: HomeAssistant, entry: WattMateEntry) -> None:
+        self.hass = hass
+        self.entry = entry
+        self.book = Book()
+        self.prices = Prices()
+        self.store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, STORAGE_KEY)
+        self._raw: dict[datetime, float] = {}  # priser, som de kom, uden moms og tarif
+        self._source: tuple[str, str] | None = None
+        self._fetched: dict[date, datetime] = {}  # dage hentet fra Nord Pool
+        self._watched: set[str] = set()
+        self._stop_watch: CALLBACK_TYPE | None = None
+
+    async def load(self) -> None:
+        self.book = Book(await self.store.async_load())
+        self.watch()
+        self.read_prices()
+        self.entry.async_on_unload(self._unwatch)
+        self.entry.async_on_unload(async_track_time_change(self.hass, self._minute, second=0))
+        self.entry.async_on_unload(
+            self.hass.bus.async_listen("mobile_app_notification_action", self._pressed)
+        )
+        await self.fetch()
+
+    @property
+    def now(self) -> datetime:
+        return dt_util.utcnow()
+
+    @property
+    def zone(self):
+        return dt_util.get_default_time_zone()
+
+    def public(self) -> dict[str, Any]:
+        return self.book.public(self.prices, self.now, self.zone)
+
+    def say(self, key: str, **values: Any) -> str:
+        danish = (self.hass.config.language or "en").startswith("da")
+        return SAY[key][0 if danish else 1].format(**values)
+
+    def number(self, value: float, digits: int = 2) -> str:
+        text = f"{value:.{digits}f}"
+        danish = (self.hass.config.language or "en").startswith("da")
+        return text.replace(".", ",") if danish else text
+
+    def money(self, value: float) -> str:
+        currency = self.hass.config.currency
+        return f"{self.number(value)} {'kr.' if currency == 'DKK' else currency}"
+
+    async def changed(self) -> None:
+        """Gem, og fortæl det til skærme og enheder."""
+        self.watch()
+        self.read_prices()
+        await self.store.async_save(self.book.dump())
+        self.tell()
+        await self.fetch()
+
+    @callback
+    def tell(self) -> None:
+        async_dispatcher_send(self.hass, SIGNAL)
+
+    # --- priser ----------------------------------------------------------------------------
+
+    def _from(self, entity: str, unit: Any = None) -> dict[datetime, float]:
+        state = self.hass.states.get(entity)
+        if state is None:
+            return {}
+        return read(
+            state.attributes, state.attributes.get("unit_of_measurement") or unit, self.zone
+        )
+
+    @callback
+    def read_prices(self) -> None:
+        """Læs de valgte sensorer. Gårsdagens priser huskes, så en nat kan regnes færdig."""
+        settings = self.book.settings
+        source = (settings["price"], settings["tomorrow"])
+        if source != self._source:
+            self._source, self._raw, self._fetched = source, {}, {}
+        first = self.hass.states.get(source[0]) if source[0] else None
+        unit = first.attributes.get("unit_of_measurement") if first else None
+        for entity in source:
+            if entity and not entity.startswith(NORDPOOL):
+                self._raw.update(self._from(entity, unit))
+        self._use()
+
+    @callback
+    def _use(self) -> None:
+        old = self.now - KEEP
+        self._raw = {k: v for k, v in self._raw.items() if k >= old}
+        full = self.book.full_price
+        self.prices = Prices({k: full(v, k, self.zone) for k, v in self._raw.items()})
+
+    async def fetch(self) -> None:
+        """Hent dagens og morgendagens priser fra Home Assistants egen Nord Pool."""
+        source = self.book.settings["price"]
+        if not source.startswith(NORDPOOL):
+            return
+        _, entry_id, area = source.split(":", 2)
+        today = self.now.astimezone(self.zone).date()
+        new = False
+        for day in (today, today + timedelta(days=1)):
+            asked = self._fetched.get(day)
+            # Prøv igen hvert kvarter, til dagens priser er kommet
+            if asked and (asked == datetime.max or self.now - asked < timedelta(minutes=14)):
+                continue
+            self._fetched[day] = self.now
+            try:
+                answer = await self.hass.services.async_call(
+                    "nordpool",
+                    "get_prices_for_date",
+                    {"config_entry": entry_id, "date": day.isoformat(), "areas": [area]},
+                    blocking=True,
+                    return_response=True,
+                )
+            except HomeAssistantError as err:
+                _LOGGER.debug("Nord Pool svarede ikke for %s: %s", day, err)
+                continue
+            rows = read({"prices": (answer or {}).get(area)}, "kr/MWh", self.zone)
+            if rows and self.book.settings["price"] == source:
+                self._raw.update(rows)
+                self._fetched[day] = datetime.max
+                new = True
+        if new:
+            self._use()
+            self.tell()
+
+    def sources(self) -> list[dict[str, str]]:
+        """Alt i Home Assistant, der har en liste med priser."""
+        found = []
+        for state in self.hass.states.async_all(("sensor", "binary_sensor", "event")):
+            unit = str(state.attributes.get("unit_of_measurement") or "")
+            if (not unit or "/" in unit) and len(self._from(state.entity_id)) >= 8:
+                found.append({"id": state.entity_id, "name": state.name})
+        for entry in self.hass.config_entries.async_loaded_entries("nordpool"):
+            for area in entry.data.get("areas") or []:
+                name = f"Nord Pool {area}"
+                found.append({"id": f"{NORDPOOL}{entry.entry_id}:{area}", "name": name})
+        return sorted(found, key=lambda r: r["name"].casefold())
+
+    # --- målere ----------------------------------------------------------------------------
+
+    @callback
+    def watch(self) -> None:
+        wanted = {m["meter"] for m in self.book.machines.values() if m["meter"]}
+        wanted |= {
+            e
+            for e in (self.book.settings["price"], self.book.settings["tomorrow"])
+            if e and not e.startswith(NORDPOOL)
+        }
+        if wanted != self._watched:
+            self._unwatch()
+            self._watched = wanted
+            if wanted:
+                self._stop_watch = async_track_state_change_event(self.hass, wanted, self._moved)
+
+    @callback
+    def _unwatch(self) -> None:
+        if self._stop_watch:
+            self._stop_watch()
+        self._stop_watch = None
+        self._watched = set()
+
+    def _meter(self, entity: str) -> tuple[float | None, bool]:
+        """(watt eller kWh, er det en tæller). None = måleren svarer ikke."""
+        state = self.hass.states.get(entity)
+        if state is None:
+            return None, False
+        unit = state.attributes.get("unit_of_measurement")
+        total = unit in ENERGY
+        try:
+            value = float(state.state)
+        except ValueError:  # "unavailable" og "unknown" er ikke en måling
+            return None, total
+        times = ENERGY.get(unit) if total else POWER.get(unit)
+        return (value * times if times and math.isfinite(value) else None), total
+
+    @callback
+    def _measure(self, entity: str) -> bool:
+        value, total = self._meter(entity)
+        started = [
+            self.book.measure(key, value, total, self.prices, self.now)
+            for key, machine in self.book.machines.items()
+            if machine["meter"] == entity
+        ]
+        return any(started)
+
+    async def _moved(self, event: Event[EventStateChangedData]) -> None:
+        entity, settings = event.data["entity_id"], self.book.settings
+        if entity in (settings["price"], settings["tomorrow"]):
+            self.read_prices()
+            self.tell()
+        if self._measure(entity):
+            await self.changed()
+
+    # --- hvert minut -----------------------------------------------------------------------
+
+    async def _minute(self, moment: datetime) -> None:
+        save = False
+        for entity in {m["meter"] for m in self.book.machines.values() if m["meter"]}:
+            save |= self._measure(entity)
+        for key in list(self.book.machines):
+            if run := self.book.finished(key, self.prices, self.now, self.zone):
+                save = True
+                await self._finished(key, run)
+        for key, auto, late in self.book.due(self.now):
+            save = True
+            await self._due(key, auto, late)
+        local = self.now.astimezone(self.zone)
+        if local.minute == 0 and local.hour == self.book.settings["morning"]:
+            await self._morning(local)
+        running = any(m["run"] for m in self.book.machines.values())
+        if save or (running and local.minute % 5 == 0):
+            await self.changed()
+        elif running or local.minute % 15 == 0:
+            self.tell()
+        if local.minute % 15 == 0:
+            await self.fetch()
+
+    async def _finished(self, key: str, run: dict[str, Any]) -> None:
+        data = {k: run[k] for k in ("name", "start", "end", "kwh", "cost")}
+        self.hass.bus.async_fire(EVENT_DONE, {"machine": key, **data})
+        if not self.book.machines[key]["tell"]:
+            return
+        kwh = self.number(run["kwh"])
+        if run["cost"] is None:
+            text = self.say("used", kwh=kwh)
+        else:
+            text = self.say("used_cost", kwh=kwh, cost=self.money(run["cost"]))
+        await self._push(self.say("done", name=run["name"]), text, f"wattmate-{key}")
+
+    async def _due(self, key: str, auto: bool, late: bool) -> None:
+        """Planen er nået til. Start den, eller sig til."""
+        machine, tag = self.book.machines[key], f"wattmate-{key}"
+        if late:
+            title = self.say("late", name=machine["name"])
+            await self._push(title, self.say("late_why"), tag)
+            return
+        cost = self.prices.cost(self.now, self.book.usual(key)["shape"])
+        text = self.say("cheap") if cost is None else self.say("cost", cost=self.money(cost))
+        if auto:
+            if await self._start(machine["starter"]):
+                if not machine["meter"]:
+                    self.book.started(key, self.prices, self.now, self.zone)
+                await self._push(self.say("auto", name=machine["name"]), text, tag)
+                return
+            text = self.say("failed")
+        actions = [] if machine["meter"] else [
+            {"action": STARTED + key, "title": self.say("started")}
+        ]  # fmt: skip
+        await self._push(self.say("start", name=machine["name"]), text, tag, actions)
+
+    async def _start(self, entity: str) -> bool:
+        domain = entity.split(".")[0]
+        state = self.hass.states.get(entity)
+        if state is None or state.state == "unavailable":
+            return False
+        action = "press" if domain in ("button", "input_button") else "turn_on"
+        try:
+            await self.hass.services.async_call(
+                domain, action, {"entity_id": entity}, blocking=domain != "script"
+            )
+        except HomeAssistantError as err:
+            _LOGGER.warning("%s kunne ikke startes: %s", entity, err)
+            return False
+        return True
+
+    async def _morning(self, local: datetime) -> None:
+        """Dagens billigste tre timer i træk fra nu af, og den dyreste time."""
+        midnight = local.replace(hour=0, minute=0) + timedelta(days=1)
+        left = {k: v for k, v in self.prices.slots.items() if self.now <= k < midnight}
+        day = Prices(left)
+        best = day.best(self.now, [1 / 12] * 12, self.zone)
+        top = max((k for k in left if k.minute == 0), key=lambda k: left[k], default=None)
+        if best is None or top is None:
+            return
+        clock = [f"{t.astimezone(self.zone):%H:%M}" for t in (best["start"], best["end"], top)]
+        title = self.say("morning", start=clock[0], end=clock[1])
+        low, high = self.money(best["cost"]), self.money(left[top])
+        text = self.say("morning_text", low=low, top=clock[2], high=high)
+        await self._push(title, text, "wattmate-morning")
+
+    # --- beskeder --------------------------------------------------------------------------
+
+    async def test(self) -> int:
+        return await self._push("WattMate", "⚡ ✓", "wattmate-test")
+
+    async def _push(
+        self, title: str, message: str, tag: str, actions: list[dict[str, str]] | None = None
+    ) -> int:
+        """Send til de valgte telefoner. Svarer med, hvor mange der fik den."""
+        data: dict[str, Any] = {"tag": tag, "url": "/wattmate", "clickAction": "/wattmate"}
+        if actions:
+            data["actions"] = actions
+        sent = 0
+        for phone in self.book.settings["phones"]:
+            if not self.hass.services.has_service("notify", phone):
+                continue
+            try:
+                await self.hass.services.async_call(
+                    "notify", phone, {"title": title, "message": message, "data": data}, True
+                )
+                sent += 1
+            except HomeAssistantError as err:
+                _LOGGER.warning("Beskeden til %s kunne ikke sendes: %s", phone, err)
+        return sent
+
+    async def _pressed(self, event: Event) -> None:
+        action = str(event.data.get("action") or "")
+        key = action.removeprefix(STARTED)
+        machine = self.book.machines.get(key)
+        if key == action or machine is None or machine["meter"]:
+            return
+        # Flere telefoner kan svare på den samme besked, men den er kun startet én gang
+        for run in reversed(self.book.runs):
+            if run["machine"] == key:
+                if self.now - datetime.fromisoformat(run["start"]) < timedelta(minutes=30):
+                    return
+                break
+        self.book.started(key, self.prices, self.now, self.zone)
+        await self.changed()

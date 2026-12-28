@@ -1,0 +1,206 @@
+"""Elpriser: læs dem fra andre integrationers sensorer, og regn med dem. Kender ikke HA."""
+
+from __future__ import annotations
+
+import math
+from bisect import bisect_right
+from collections.abc import Iterable, Mapping
+from datetime import UTC, datetime, timedelta, tzinfo
+from itertools import pairwise
+from typing import Any
+
+QUARTER = timedelta(minutes=15)
+# De navne, integrationerne bruger (Nord Pool, Energi Data Service, Strømligning, EPEX Spot,
+# ENTSO-e, Tibber, Octopus, Amber). Den første, der findes, bliver brugt.
+START = (
+    "start",
+    "start_time",
+    "hour",
+    "startsAt",
+    "starts_at",
+    "from",
+    "time",
+    "datetime",
+    "t",
+)
+END = ("end", "end_time", "to", "till")
+PRICE = ("value_inc_vat", "total", "value", "price", "price_per_kwh", "per_kwh", "p")
+GUESSES = ("forecast",)  # gæt på priser, der ikke er kendt endnu
+CENTS = ("øre", "öre", "ore", "ct", "cent", "cents", "c", "p", "gr", "¢")
+
+
+def factor(unit: Any) -> float:
+    """Hvad en pris skal ganges med for at blive hele kroner eller euro pr. kWh."""
+    money, _, energy = str(unit or "").casefold().partition("/")
+    per = {"mwh": 1 / 1000, "wh": 1000}.get(energy.strip(), 1)
+    return per * (1 / 100 if money.strip() in CENTS else 1)
+
+
+def _time(value: Any, zone: tzinfo) -> datetime | None:
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value)
+        except ValueError:
+            return None
+    if not isinstance(value, datetime):
+        return None
+    return (value if value.tzinfo else value.replace(tzinfo=zone)).astimezone(UTC)
+
+
+def _pick(row: Mapping[str, Any], names: Iterable[str]) -> Any:
+    return next((row[n] for n in names if row.get(n) is not None), None)
+
+
+def _list(rows: Any, zone: tzinfo) -> list[tuple[datetime, datetime, float]]:
+    """En liste af priser som (fra, til, pris). Tom, hvis det er noget andet."""
+    if not isinstance(rows, list | tuple):
+        return []
+    found = []
+    for row in rows:
+        if not isinstance(row, Mapping):
+            return []
+        start, price = _time(_pick(row, START), zone), _pick(row, PRICE)
+        if start is None or isinstance(price, bool) or not isinstance(price, int | float):
+            continue
+        if math.isfinite(price):
+            found.append((start, _time(_pick(row, END), zone), float(price)))
+    found.sort(key=lambda r: r[0])
+    # Uden et sluttidspunkt varer en pris til den næste. Den sidste varer som den før
+    steps = [b[0] - a[0] for a, b in pairwise(found) if b[0] > a[0]]
+    step = min([*steps, timedelta(hours=1)])
+    out = []
+    for i, (start, end, price) in enumerate(found):
+        if end is None or end <= start:
+            end = min(found[i + 1][0], start + step) if i + 1 < len(found) else start + step
+        if start < end <= start + timedelta(hours=24):
+            out.append((start, end, price))
+    return out
+
+
+def read(attributes: Mapping[str, Any], unit: Any, zone: tzinfo) -> dict[datetime, float]:
+    """Alle priser i en sensors attributter, delt op i kvarter: {start: pris pr. kWh}"""
+    times = factor(unit)
+    out: dict[datetime, float] = {}
+    for name, rows in attributes.items():
+        if name in GUESSES:
+            continue
+        for start, end, price in _list(rows, zone):
+            while start < end:
+                out[start] = round(price * times, 6)
+                start += QUARTER
+    return out
+
+
+class Prices:
+    """Kendte priser pr. kvarter."""
+
+    def __init__(self, slots: Mapping[datetime, float] | None = None) -> None:
+        self.slots = dict(sorted((slots or {}).items()))
+        self._starts = list(self.slots)
+
+    def at(self, when: datetime) -> float | None:
+        i = bisect_right(self._starts, when) - 1
+        if i < 0 or when >= self._starts[i] + QUARTER:
+            return None
+        return self.slots[self._starts[i]]
+
+    @property
+    def end(self) -> datetime | None:
+        return self._starts[-1] + QUARTER if self._starts else None
+
+    def cost(self, start: datetime, shape: list[float]) -> float | None:
+        """Prisen for en kørsel, hvor shape er kWh for hvert kvarter. None = prisen mangler."""
+        total = 0.0
+        for i, kwh in enumerate(shape):
+            price = self.at(start + QUARTER * i + QUARTER / 2)
+            if price is None:
+                return None
+            total += price * kwh
+        return total
+
+    def day(self, when: datetime, zone: tzinfo) -> list[float]:
+        """Alle priser i det døgn, tidspunktet ligger i."""
+        date = when.astimezone(zone).date()
+        return [p for s, p in self.slots.items() if s.astimezone(zone).date() == date]
+
+    def average(self, when: datetime, zone: tzinfo) -> float | None:
+        rows = self.day(when, zone)
+        return sum(rows) / len(rows) if rows else None
+
+    def level(self, when: datetime, zone: tzinfo, price: float | None = None) -> str | None:
+        """ "cheap", "normal" eller "dear" i forhold til resten af dagen."""
+        rows = self.day(when, zone)
+        price = self.at(when) if price is None else price
+        if price is None or not rows:
+            return None
+        # Er dagen næsten flad, er ingen tid rigtig billig
+        if max(rows) - min(rows) < 0.1 * max(abs(sum(rows) / len(rows)), 0.01):
+            return "normal"
+        below = sum(p < price for p in rows) / len(rows)
+        same = sum(p == price for p in rows) / len(rows)
+        middle = below + same / 2
+        return "cheap" if middle < 1 / 3 else "dear" if middle > 2 / 3 else "normal"
+
+    def best(
+        self,
+        now: datetime,
+        shape: list[float],
+        zone: tzinfo,
+        ready: int | None = None,
+        quiet: tuple[int, int] | None = None,
+    ) -> dict[str, Any] | None:
+        """Den billigste start. ready = færdig senest klokken (minutter efter midnat).
+        quiet = (fra, til) i minutter efter midnat, hvor maskinen ikke må køre."""
+        if self.end is None or not shape:
+            return None
+        length = QUARTER * len(shape)
+        start = ceil(now)
+        limit = self.end
+        if ready is not None:
+            local = now.astimezone(zone)
+            day = local.date()
+            last = _clock(day, ready, zone)
+            # Kan den ikke nå det i dag, er det i morgen, der menes
+            if last < start + length:
+                last = _clock(day + timedelta(days=1), ready, zone)
+            limit = min(limit, last)
+        found = None
+        while start + length <= limit:
+            if not (quiet and _clash(start, length, quiet, zone)):
+                cost = self.cost(start, shape)
+                if cost is not None and (found is None or cost < found[1] - 1e-9):
+                    found = (start, cost)
+            start += QUARTER
+        if found is None:
+            return None
+        return {"start": found[0], "end": found[0] + length, "cost": found[1]}
+
+
+def within(minute: int, first: int, last: int) -> bool:
+    """Ligger minuttet mellem de to klokkeslæt? De må gerne gå hen over midnat."""
+    return first <= minute < last if first < last else minute >= first or minute < last
+
+
+def ceil(when: datetime) -> datetime:
+    """Op til næste hele kvarter."""
+    when = when.astimezone(UTC)
+    past = timedelta(minutes=when.minute % 15, seconds=when.second, microseconds=when.microsecond)
+    return when + (QUARTER - past if past else past)
+
+
+def _clock(day: Any, minutes: int, zone: tzinfo) -> datetime:
+    local = datetime(day.year, day.month, day.day, minutes // 60, minutes % 60, tzinfo=zone)
+    return local.astimezone(UTC)
+
+
+def _clash(start: datetime, length: timedelta, quiet: tuple[int, int], zone: tzinfo) -> bool:
+    """Kører den på noget tidspunkt i de stille timer?"""
+    first, last = quiet
+    while length > timedelta(0):
+        local = start.astimezone(zone)
+        minute = local.hour * 60 + local.minute
+        if within(minute, first, last):
+            return True
+        start += QUARTER
+        length -= QUARTER
+    return False

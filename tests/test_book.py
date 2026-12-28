@@ -1,0 +1,146 @@
+"""Maskinerne uden Home Assistant."""
+
+from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from custom_components.wattmate.book import Book, BookError, flat
+from custom_components.wattmate.prices import QUARTER, Prices
+
+DK = ZoneInfo("Europe/Copenhagen")
+DAY = datetime(2026, 12, 28, tzinfo=DK).astimezone(UTC)
+PRICES = Prices({DAY + QUARTER * i: 1.0 if i < 48 else 3.0 for i in range(192)})
+MINUTE = timedelta(minutes=1)
+
+
+def run(book, key, values, total=False, start=DAY):
+    """Mål hvert minut. Svarer med de færdige kørsler."""
+    out = []
+    for i, value in enumerate(values):
+        now = start + MINUTE * i
+        book.measure(key, value, total, PRICES, now)
+        if row := book.finished(key, PRICES, now, DK):
+            out.append(row)
+    return out
+
+
+def test_jaevnt_forbrug() -> None:
+    assert flat(1, 2) == [0.5] * 4
+    assert sum(flat(1.1, 2)) == pytest.approx(2) and len(flat(1.1, 2)) == 5
+
+
+def test_maaler_i_watt_laerer_forbruget() -> None:
+    book = Book()
+    key = book.save_machine({"name": "Vask", "kind": "washer", "meter": "sensor.w"})
+    # En time med 2000 W, en pause på 5 minutter midt i, og så standby på 1 W
+    values = [1] * 5 + [2000] * 30 + [0] * 5 + [2000] * 30 + [1] * 15
+    (row,) = run(book, key, values)
+    assert row["kwh"] == pytest.approx(2, abs=0.05) and row["measured"]
+    assert row["cost"] == pytest.approx(row["kwh"])
+    assert row["usual"] == pytest.approx(2 * row["kwh"], abs=0.01)
+    usual = book.usual(key)
+    assert usual["measured"] == 1 and usual["hours"] == pytest.approx(65 / 60, abs=0.03)
+    assert sum(usual["shape"]) == pytest.approx(row["kwh"], abs=0.01)
+    assert not book.machines[key]["run"]
+
+
+def test_taeller_i_kwh() -> None:
+    book = Book()
+    key = book.save_machine({"name": "Vask", "meter": "sensor.e"})
+    values = [100.0] * 5 + [100 + i * 0.03 for i in range(1, 41)] + [101.2] * 20
+    (row,) = run(book, key, values, total=True)
+    assert row["kwh"] == pytest.approx(1.2, abs=0.05)
+    # Måleren falder ud, begynder forfra og viser et vildt tal: intet af det er en kørsel
+    assert run(book, key, [None, 0, 0, 500, 0, 500] + [500] * 30, True, DAY + 9 * QUARTER) == []
+
+
+def test_korte_ryk_og_fejl_taeller_ikke() -> None:
+    book = Book()
+    key = book.save_machine({"name": "Vask", "meter": "sensor.w"})
+    assert run(book, key, [0, 500, 0] + [0] * 20) == []
+    assert run(book, key, [None, 9e9, None] + [0] * 20, start=DAY + timedelta(hours=1)) == []
+    # Var HA slukket længe, bliver tiden imellem ikke gættet
+    book.measure(key, 2000, False, PRICES, DAY + timedelta(hours=2))
+    book.measure(key, 2000, False, PRICES, DAY + timedelta(hours=5))
+    assert book.machines[key]["run"]["kwh"] == 0
+
+
+def test_uden_maaler() -> None:
+    book = Book()
+    key = book.save_machine({"name": "Vask", "hours": "2", "kwh": "1,5"})
+    book.started(key, PRICES, DAY, DK)
+    (row,) = book.runs
+    assert row["cost"] == pytest.approx(1.5) and row["usual"] == pytest.approx(3)
+    assert not row["measured"]
+    month = book.month(DAY, DK)
+    assert month["guessed"] == 1.5 and month["measured"] == 0 and month["runs"] == 1
+    assert book.month(DAY + timedelta(days=30), DK)["runs"] == 0
+    book.remove_machine(key)
+    assert book.runs and Book(book.dump()).runs == book.runs
+    book.remove_run(row["id"])
+    with pytest.raises(BookError, match="gone"):
+        book.remove_run(row["id"])
+
+
+def test_planer() -> None:
+    book = Book()
+    key = book.save_machine({"name": "Vask", "starter": "switch.vask"})
+    book.plan(key, DAY + QUARTER, True, DAY)
+    assert book.due(DAY) == [] and book.due(DAY + QUARTER) == [(key, True, False)]
+    assert book.due(DAY + QUARTER) == []
+    book.plan(key, DAY, True, DAY)
+    assert book.due(DAY + timedelta(hours=1)) == [(key, True, True)]
+    book.plan(key, DAY, True, DAY)
+    book.save_machine({"id": key, "name": "Vask"})  # nu er der intet, der kan starte den
+    assert book.machines[key]["plan"]["auto"] is False
+    with pytest.raises(BookError, match="starter"):
+        book.plan(key, DAY, True, DAY)
+    with pytest.raises(BookError, match="time"):
+        book.plan(key, DAY - timedelta(hours=1), False, DAY)
+
+
+@pytest.mark.parametrize(
+    ("raw", "code"),
+    [
+        ({"name": ""}, "name"),
+        ({"name": "x", "hours": "nan"}, "number"),
+        ({"name": "x", "kwh": 0}, "number"),
+        ({"name": "x", "ready": "25:00"}, "time"),
+        ({"name": "x", "quiet_from": "22:00"}, "quiet"),
+        ({"name": "x", "quiet_from": "22:00", "quiet_to": "22:00"}, "quiet"),
+        ({"name": "x", "starter": "lock.dør"}, "starter"),
+        ({"name": "x", "id": "nej"}, "gone"),
+    ],
+)
+def test_forkert_maskine(raw, code) -> None:
+    book = Book()
+    with pytest.raises(BookError, match=code):
+        book.save_machine(raw)
+    assert not book.machines
+
+
+def test_moms_tillaeg_og_nettarif() -> None:
+    book = Book()
+    peak = {"from": "17:00", "to": "21:00", "price": "0,99", "season": "winter"}
+    night = {"from": "21:00", "to": "06:00", "price": 0.11}
+    book.set_settings({"vat": 25, "extra": "0,039", "tariffs": [peak, night]})
+    at = lambda h: book.full_price(1, DAY + timedelta(hours=h), DK)  # noqa: E731
+    assert [round(at(h), 3) for h in (0, 12, 17, 21)] == [1.399, 1.289, 2.279, 1.399]
+    summer = datetime(2026, 7, 1, 18, tzinfo=DK)
+    assert book.full_price(1, summer, DK) == pytest.approx(1.289)
+    with pytest.raises(BookError, match="tariff"):
+        book.set_settings({"tariffs": [{"from": "17:00"}]})
+    assert len(book.settings["tariffs"]) == 2
+
+
+def test_til_skaermen() -> None:
+    book = Book()
+    book.save_machine({"name": "Vask", "hours": 1, "kwh": 1})
+    data = book.public(PRICES, DAY + timedelta(hours=13), DK)
+    (row,) = data["machines"]
+    assert row["now"] == 3 and row["best"]["cost"] == 3
+    assert "run" in row and "last" not in row and data["level"] == "dear"
+    assert len(data["hours"]) == 35 and data["price"] == 3
+    empty = book.public(Prices(), DAY, DK)
+    assert empty["price"] is None and empty["machines"][0]["best"] is None and not empty["hours"]

@@ -1,0 +1,26 @@
+{
+  "entity": {
+    "sensor": {
+      "price": {
+        "default": "mdi:cash-clock"
+      },
+      "level": {
+        "default": "mdi:chart-bell-curve"
+      },
+      "next": {
+        "default": "mdi:clock-start"
+      },
+      "saved": {
+        "default": "mdi:piggy-bank-outline"
+      }
+    }
+  },
+  "services": {
+    "get_best_time": {
+      "service": "mdi:clock-search-outline"
+    },
+    "plan": {
+      "service": "mdi:calendar-clock"
+    }
+  }
+}

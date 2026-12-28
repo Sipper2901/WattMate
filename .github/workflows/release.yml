@@ -1,0 +1,36 @@
+name: Release
+
+# Laver automatisk en GitHub-udgivelse, når versionen i manifest.json ændres på main. Så viser
+# Home Assistants Marketplace versionsnummeret (fx v0.6.0) i stedet for et commit-id, og der skal
+# ikke skubbes mærker i hånden: ret bare versionen og flet ind.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Find versionen
+        id: version
+        run: |
+          version=$(python3 -c "import json;print(json.load(open('custom_components/wattmate/manifest.json'))['version'])")
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+      - name: Opret udgivelsen, hvis den ikke findes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "$TAG findes allerede"
+          else
+            # Marketplace henter denne fil. Udgivelsen bliver
+            # først synlig, når filen er lagt op, så ingen kan hente en version uden den.
+            (cd custom_components/wattmate && zip -qr "$RUNNER_TEMP/wattmate.zip" . -x '*__pycache__*')
+            gh release create "$TAG" "$RUNNER_TEMP/wattmate.zip" --target "$GITHUB_SHA" --title "WattMate $TAG" --generate-notes
+          fi

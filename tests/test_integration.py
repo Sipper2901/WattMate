@@ -1,0 +1,193 @@
+"""WattMate i Home Assistant."""
+
+from datetime import timedelta
+
+import pytest
+from homeassistant.core import SupportsResponse
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.setup import async_setup_component
+from homeassistant.util import dt as dt_util
+from pytest_homeassistant_custom_component.common import MockConfigEntry, async_mock_service
+
+from custom_components.wattmate.const import DOMAIN, EVENT_DONE
+
+
+@pytest.fixture
+async def entry(hass, hass_storage, freezer):
+    await hass.config.async_set_time_zone("Europe/Copenhagen")
+    freezer.move_to("2026-12-28T11:00:00+00:00")  # kl. 12
+    await async_setup_component(hass, "homeassistant", {})
+    row = MockConfigEntry(domain=DOMAIN, title="WattMate")
+    row.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(row.entry_id)
+    await hass.async_block_till_done()
+    return row
+
+
+def prices(hass, entity="sensor.elpris"):
+    """24 timer fra midnat. Billigst kl. 14-16."""
+    start = dt_util.start_of_local_day()
+    rows = [
+        {"t": (start + timedelta(hours=h)).isoformat(), "p": 1 if h in (14, 15) else 2}
+        for h in range(24)
+    ]
+    hass.states.async_set(entity, "2", {"prices": rows, "unit_of_measurement": "kr/kWh"})
+
+
+async def ask(client, action, data=None):
+    await client.send_json_auto_id({"type": "wattmate/do", "action": action, "data": data or {}})
+    while (answer := await client.receive_json())["type"] == "event":
+        pass
+    return answer
+
+
+async def test_opsaetning(hass) -> None:
+    flow = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
+    done = await hass.config_entries.flow.async_configure(flow["flow_id"], {})
+    assert done["type"] == "create_entry"
+
+
+async def test_fra_pris_til_plan(hass, entry, hass_ws_client, freezer) -> None:
+    mate = entry.runtime_data
+    prices(hass)
+    hass.states.async_set("sensor.andet", "1", {"unit_of_measurement": "kr/kWh"})
+    client = await hass_ws_client(hass)
+    assert (await ask(client, "sources"))["result"]["sources"] == [
+        {"id": "sensor.elpris", "name": "elpris"}
+    ]
+    settings = {"price": "sensor.elpris", "phones": ["mobile_app_a"]}
+    assert (await ask(client, "settings", {"settings": settings}))["success"]
+    assert float(hass.states.get("sensor.wattmate_price_now").state) == 2
+    assert hass.states.get("sensor.wattmate_price_level").state == "normal"
+    hass.states.async_set("switch.vask", "off")
+    raw = {"name": "Vask", "hours": 2, "kwh": 2, "starter": "switch.vask"}
+    key = (await ask(client, "machine", {"machine": raw}))["result"]["id"]
+    best = mate.public()["machines"][0]["best"]
+    assert best["start"] == "2026-12-28T13:00:00+00:00" and best["cost"] == 2
+
+    found = await hass.services.async_call(
+        DOMAIN, "get_best_time", {"machine": "vask"}, blocking=True, return_response=True
+    )
+    assert found["start"] == "2026-12-28T14:00:00+01:00" and found["cost_now"] == 4
+    found = await hass.services.async_call(
+        DOMAIN, "get_best_time", {"hours": 1, "ready": "13:30"}, blocking=True, return_response=True
+    )
+    assert found["cost"] == 2
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(DOMAIN, "plan", {"machine": "nej"}, blocking=True)
+    data = {"machine": "Vask", "start_it": True}
+    await hass.services.async_call(DOMAIN, "plan", data, blocking=True)
+    state = hass.states.get("sensor.wattmate_next_planned_start")
+    assert state.state == "2026-12-28T13:00:00+00:00" and state.attributes["machine"] == "Vask"
+
+    sent = async_mock_service(hass, "notify", "mobile_app_a")
+    turned = async_mock_service(hass, "switch", "turn_on")
+    await mate._minute(mate.now)
+    assert not turned
+    freezer.move_to("2026-12-28T13:00:00+00:00")
+    await mate._minute(mate.now)
+    await mate._minute(mate.now)
+    assert [c.data["entity_id"] for c in turned] == ["switch.vask"] and len(sent) == 1
+    assert mate.book.runs[0]["cost"] == 2 and not mate.book.machines[key]["plan"]
+    saved = hass.states.get("sensor.wattmate_saved_this_month")
+    assert float(saved.state) > 1 and saved.attributes["measured"] == 0
+
+
+async def test_besked_og_knappen_startet(hass, entry, freezer) -> None:
+    mate = entry.runtime_data
+    prices(hass)
+    mate.book.set_settings({"price": "sensor.elpris", "phones": ["mobile_app_a"]})
+    key = mate.book.save_machine({"name": "Vask"})
+    await mate.changed()
+    sent = async_mock_service(hass, "notify", "mobile_app_a")
+    mate.book.plan(key, mate.now, False, mate.now)
+    await mate._minute(mate.now)
+    press = {"action": sent[0].data["data"]["actions"][0]["action"]}
+    for _ in range(2):  # to telefoner svarer på den samme besked
+        hass.bus.async_fire("mobile_app_notification_action", press)
+        await hass.async_block_till_done()
+    assert len(mate.book.runs) == 1
+    # Var Home Assistant slukket, starter intet for sent
+    mate.book.plan(key, mate.now, False, mate.now)
+    freezer.tick(3600)
+    await mate._minute(mate.now)
+    assert "not started" in sent[-1].data["title"] and "actions" not in sent[-1].data["data"]
+
+
+async def test_maaler_i_kw(hass, entry, freezer) -> None:
+    mate = entry.runtime_data
+    prices(hass)
+    done, sent = [], async_mock_service(hass, "notify", "mobile_app_a")
+    hass.bus.async_listen(EVENT_DONE, lambda e: done.append(e.data))
+    mate.book.set_settings({"price": "sensor.elpris", "phones": ["mobile_app_a"]})
+    mate.book.save_machine({"name": "Ovn", "meter": "sensor.ovn", "tell": True, "pause": 5})
+    await mate.changed()
+    unit = {"unit_of_measurement": "kW"}
+    hass.states.async_set("sensor.ovn", "0", unit)
+    await hass.async_block_till_done()
+    hass.states.async_set("sensor.ovn", "3", unit)
+    await hass.async_block_till_done()
+    assert mate.book.machines and mate.public()["machines"][0]["run"]
+    for i in range(40):
+        freezer.tick(60)
+        if i == 29:
+            hass.states.async_set("sensor.ovn", "unavailable", unit)
+            await hass.async_block_till_done()
+            hass.states.async_set("sensor.ovn", "0", unit)
+            await hass.async_block_till_done()
+        await mate._minute(mate.now)
+    await hass.async_block_till_done()
+    assert len(done) == 1 and done[0]["kwh"] == pytest.approx(1.45, abs=0.06)
+    assert len(sent) == 1 and "Ovn" in sent[0].data["title"]
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    assert entry.runtime_data.book.runs[0]["kwh"] == done[0]["kwh"]
+
+
+async def test_nord_pool_fra_home_assistant(hass, entry) -> None:
+    mate, asked = entry.runtime_data, []
+
+    async def answer(call):
+        asked.append(call.data["date"])
+        if call.data["date"] == "2026-12-29":
+            return {"DK1": []}
+        start = dt_util.start_of_local_day()
+        return {
+            "DK1": [
+                {
+                    "start": (start + timedelta(minutes=15 * i)).isoformat(),
+                    "end": (start + timedelta(minutes=15 * i + 15)).isoformat(),
+                    "price": 1000 + i,
+                }
+                for i in range(96)
+            ]
+        }
+
+    hass.services.async_register(
+        "nordpool", "get_prices_for_date", answer, supports_response=SupportsResponse.ONLY
+    )
+    mate.book.set_settings({"price": "nordpool:abc:DK1", "vat": 25, "extra": 0.1})
+    await mate.changed()
+    assert mate.prices.at(mate.now) == pytest.approx(1.048 * 1.25 + 0.1)
+    assert asked == ["2026-12-28", "2026-12-29"]
+    await mate.fetch()  # spørger ikke igen med det samme
+    assert len(asked) == 2
+
+
+async def test_kun_admin_vaelger_det_der_kan_taendes(
+    hass, entry, hass_ws_client, hass_read_only_access_token
+) -> None:
+    client = await hass_ws_client(hass, hass_read_only_access_token)
+    raw = {"machine": {"name": "x", "starter": "switch.x"}}
+    assert (await ask(client, "machine", raw))["error"]["code"] == "admin"
+    assert (await ask(client, "started", {"id": "nej"}))["error"]["code"] == "gone"
+    assert (await ask(client, "plan", {"id": "x", "start": "nej"}))["error"]["code"] == "time"
+
+
+async def test_morgenbesked(hass, entry) -> None:
+    mate = entry.runtime_data
+    prices(hass)
+    mate.book.set_settings({"price": "sensor.elpris", "phones": ["mobile_app_a"], "morning": 12})
+    await mate.changed()
+    sent = async_mock_service(hass, "notify", "mobile_app_a")
+    await mate._minute(mate.now)
+    assert len(sent) == 1 and "13:00-16:00" in sent[0].data["title"]

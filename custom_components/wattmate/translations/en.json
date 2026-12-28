@@ -1,0 +1,103 @@
+{
+  "title": "WattMate",
+  "config": {
+    "step": {
+      "user": {
+        "title": "WattMate",
+        "description": "WattMate opens in the menu on the left when you press Submit. Choose your electricity price under the cog."
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "price": {
+        "name": "Price now"
+      },
+      "level": {
+        "name": "Price level",
+        "state": {
+          "cheap": "Cheap",
+          "normal": "Normal",
+          "dear": "Expensive"
+        }
+      },
+      "next": {
+        "name": "Next planned start",
+        "state_attributes": {
+          "machine": {
+            "name": "Machine"
+          }
+        }
+      },
+      "saved": {
+        "name": "Saved this month",
+        "state_attributes": {
+          "measured": {
+            "name": "Measured"
+          },
+          "estimated": {
+            "name": "Estimated"
+          }
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "not_loaded": {
+      "message": "WattMate is not set up"
+    },
+    "gone": {
+      "message": "The machine doesn't exist"
+    },
+    "many": {
+      "message": "Several machines have that name"
+    },
+    "no_time": {
+      "message": "No known prices fit"
+    },
+    "time": {
+      "message": "The time doesn't fit"
+    },
+    "starter": {
+      "message": "First choose what starts the machine"
+    }
+  },
+  "services": {
+    "get_best_time": {
+      "name": "Find cheapest time",
+      "description": "Answers with the cheapest time to start.",
+      "fields": {
+        "machine": {
+          "name": "Machine",
+          "description": "The name in WattMate. Its own numbers are then used, and the rest can be empty."
+        },
+        "hours": {
+          "name": "Hours",
+          "description": "How long it takes."
+        },
+        "kwh": {
+          "name": "kWh",
+          "description": "How much it uses in total."
+        },
+        "ready": {
+          "name": "Done by",
+          "description": "Time of day."
+        }
+      }
+    },
+    "plan": {
+      "name": "Plan machine",
+      "description": "Plans the machine for the cheapest time.",
+      "fields": {
+        "machine": {
+          "name": "Machine",
+          "description": "The name in WattMate."
+        },
+        "start_it": {
+          "name": "Start it automatically",
+          "description": "Otherwise you only get a message."
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,59 @@
+# WattMate
+
+🇬🇧 [Read this in English](README.en.md)
+
+[![Release](https://img.shields.io/github/v/release/Sipper2901/WattMate)](https://github.com/Sipper2901/WattMate/releases)
+
+**Kør de store maskiner, når strømmen er billigst.** WattMate finder det bedste tidspunkt til hver maskine, siger til, når den skal startes, og viser, hvad du har sparet.
+
+<img src="docs/nu.png" width="260" alt="Elprisen nu og dine maskiner"> <img src="docs/planlaeg.png" width="260" alt="Planlæg opvaskemaskinen"> <img src="docs/historik.png" width="260" alt="Historik og besparelse">
+
+## Hvad den kan
+
+- ⚡ **Billigste tid til hver maskine.** Fx vaskemaskine, opvaskemaskine, elbil og 3D-printer.
+- 📟 **Du vælger selv, hvad der har en måler.** Så ser WattMate, når maskinen kører, og lærer dens rigtige forbrug.
+- ✏️ **Uden måler bruges et skøn**, som du kan rette. Tryk *Startet nu*, når du starter maskinen.
+- 🔔 **Besked på telefonen**, når det er tid, og når en maskine med måler er færdig.
+- ▶️ **Start den selv**, hvis Home Assistant kan tænde maskinen, og kun når du har planlagt det.
+- 🌙 **Dine regler.** Vælg, hvornår den skal være færdig, og hvornår den ikke må larme.
+- 💰 **Pris og besparelse** for hver kørsel. Målt og skønnet står hver for sig.
+- 📊 **Elprisen time for time**, og en morgenbesked med dagens billigste timer, hvis du vil.
+
+## Installation
+
+1. Åbn Marketplace (tidligere HACS) i Home Assistant, tryk på de tre prikker, og vælg **Brugerdefinerede repositories**.
+2. Tilføj `https://github.com/Sipper2901/WattMate` som **Integration**, hent WattMate, og genstart. Kræver Home Assistant 2026.2 eller nyere.
+3. Gå til **Indstillinger → Enheder og tjenester → Tilføj integration**, og vælg **WattMate**.
+4. Åbn **WattMate** i menuen, og vælg din elpris og dine telefoner under tandhjulet.
+5. Tilføj dine maskiner, og vælg måleren på dem, der har en.
+
+## Elprisen
+
+WattMate bruger de priser, Home Assistant allerede har. Listen under tandhjulet viser alle sensorer med priser time for time eller kvarter for kvarter i attributterne, og Home Assistants egen **Nord Pool**.
+
+Har din sensor kun den rå pris, så skriv moms, tillæg og nettarif under *Moms, tillæg og nettarif*. Nettariffen kan være forskellig over dagen og mellem sommer og vinter. Har sensoren alt med, så lad felterne være tomme.
+
+## Målere
+
+- En sensor med **watt lige nu** er bedst. En tæller i **kWh** kan også bruges, hvis den opdaterer tit.
+- En maskine tæller som i gang over 10 watt og som færdig, når den ikke har brugt noget i nogle minutter. Begge dele kan ændres.
+- Efter første målte kørsel bruger WattMate maskinens eget forbrug, også hvornår i kørslen den bruger mest.
+
+## Handlinger
+
+| Handling | Hvad den gør |
+|---|---|
+| `wattmate.get_best_time` | Svarer med den billigste start for en `machine`, eller for et antal `hours` og `kwh`, evt. færdig senest `ready` |
+| `wattmate.plan` | Planlægger en `machine` til den billigste tid. Med `start_it` bliver den tændt |
+
+Hændelsen `wattmate_run_done` sendes, når en maskine med måler er færdig. Der er også sensorer for prisen nu, prisniveau, næste planlagte start og månedens besparelse.
+
+## Godt at vide
+
+- **Lad ikke maskiner køre uden opsyn, hvis manualen siger nej.** WattMate tænder kun det, du selv har valgt og planlagt.
+- Mange maskiner starter ikke af, at en stikkontakt tændes. Prøv det, før du regner med det.
+- **Sparet** er forskellen mellem det, kørslen kostede, og det, den ville have kostet til dagens gennemsnitspris.
+- Morgendagens priser kommer normalt først ved 13-tiden. Et bedre tidspunkt kan dukke op, når de er kommet. En plan, du har lavet, bliver stående.
+- Er Home Assistant slukket på det planlagte tidspunkt, starter maskinen ikke for sent. Du får en besked i stedet.
+- Kun administratorer kan ændre maskiner og indstillinger. Alle kan planlægge.
+- Alt bliver i dit hjem. WattMate bruger ingen sky og ingen konto.
