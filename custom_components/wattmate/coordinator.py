@@ -376,8 +376,8 @@ class WattMate:
     def _meter(self, entity: str) -> tuple[float | None, bool]:
         """(watt eller kWh, er det en tæller). None = måleren svarer ikke."""
         state = self.hass.states.get(entity)
-        if state is None:
-            return None, False
+        if state is None:  # lige efter en genstart. En tæller må ikke miste sin sidste stand
+            return None, True
         unit = state.attributes.get("unit_of_measurement")
         total = unit in ENERGY
         try:
@@ -412,6 +412,8 @@ class WattMate:
         for entity in {m["meter"] for m in self.book.machines.values() if m["meter"]}:
             save |= self._measure(entity)
         for key in list(self.book.machines):
+            if key not in self.book.machines:
+                continue  # fjernet, mens en besked blev sendt
             if run := self.book.finished(key, self.prices, self.now, self.zone):
                 save = True
                 await self._finished(key, run)
@@ -431,7 +433,8 @@ class WattMate:
     async def _finished(self, key: str, run: dict[str, Any]) -> None:
         data = {k: run[k] for k in ("name", "start", "end", "kwh", "cost")}
         self.hass.bus.async_fire(EVENT_DONE, {"machine": key, **data})
-        if not self.book.machines[key]["tell"]:
+        machine = self.book.machines.get(key)
+        if machine is None or not machine["tell"]:
             return
         kwh = self.number(run["kwh"])
         if run["cost"] is None:
@@ -442,7 +445,9 @@ class WattMate:
 
     async def _due(self, key: str, auto: bool, late: bool) -> None:
         """Planen er nået til. Start den, eller sig til."""
-        machine, tag = self.book.machines[key], f"wattmate-{key}"
+        if (machine := self.book.machines.get(key)) is None:
+            return
+        tag = f"wattmate-{key}"
         if late:
             title = self.say("late", name=machine["name"])
             await self._push(title, self.say("late_why"), tag)
@@ -451,7 +456,7 @@ class WattMate:
         text = self.say("cheap") if cost is None else self.say("cost", cost=self.money(cost))
         if auto:
             if await self._start(machine["starter"]):
-                if not machine["meter"]:
+                if not machine["meter"] and key in self.book.machines:
                     self.book.started(key, self.prices, self.now, self.zone)
                 await self._push(self.say("auto", name=machine["name"]), text, tag)
                 return
@@ -478,10 +483,11 @@ class WattMate:
 
     async def _morning(self, local: datetime) -> None:
         """Dagens billigste tre timer i træk fra nu af, og den dyreste time."""
-        midnight = local.replace(hour=0, minute=0) + timedelta(days=1)
-        left = {k: v for k, v in self.prices.slots.items() if self.now <= k < midnight}
+        now = local.replace(second=0, microsecond=0)
+        midnight = now.replace(hour=0, minute=0) + timedelta(days=1)
+        left = {k: v for k, v in self.prices.slots.items() if now <= k < midnight}
         day = Prices(left)
-        best = day.best(self.now, [1 / 12] * 12, self.zone)
+        best = day.best(now, [1 / 12] * 12, self.zone)
         top = max((k for k in left if k.minute == 0), key=lambda k: left[k], default=None)
         if best is None or top is None:
             return

@@ -30,3 +30,10 @@ test("prisens dele har en tekst", () => {
   for (const key of read("danish.py").match(/PARTS = \(([^)]*)\)/)[1].match(/\w+/g)) assert.ok(TEXT[`p_${key}`], key);
 });
 test("tekst med tal i", () => assert.equal(say(0, "sent", { n: "$&2" }), "Sendt til $&2 telefoner"));
+
+test("tal i felter har ingen punktum ved tusinder", () => {
+  const code = read("frontend/wattmate.js");
+  const plain = new Function("n", "digits = 2", code.match(/ {2}plain\(n, digits = 2\) \{\n([\s\S]*?)\n {2}\}/)[1]);
+  assert.equal(plain.call({ _hass: { language: "da" } }, 1250.5), "1250,5");
+  for (const line of code.split("\n")) assert.ok(!/(this\.field\([^)]*|\.value = [^;]*)this\.num\(/.test(line), line);
+});

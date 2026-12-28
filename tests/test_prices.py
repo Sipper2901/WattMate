@@ -85,3 +85,9 @@ def test_niveau() -> None:
     assert at == ["cheap", "normal", "dear"]
     assert hours([1] * 24).level(DAY, DK) == "normal"
     assert prices.level(DAY - timedelta(days=3), DK) is None
+
+
+def test_stille_timer_midt_i_et_kvarter() -> None:
+    prices = hours([1, 1, 1, 5, 5, 5])
+    best = prices.best(DAY, [1], DK, quiet=(10, 3 * 60))
+    assert best["start"] == DAY + timedelta(hours=3)

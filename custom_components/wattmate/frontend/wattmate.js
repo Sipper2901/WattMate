@@ -52,8 +52,6 @@ small, .sub { color: var(--secondary-text-color); font-size: .85rem; }
 .pick small { display: block; }
 .file { position: relative; display: inline-flex; align-items: center; margin-top: 10px; color: inherit; font-size: 1rem; }
 .file input { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; padding: 0; opacity: 0; cursor: pointer; }
-.file { position: relative; display: inline-flex; align-items: center; margin-top: 10px; color: inherit; font-size: 1rem; }
-.file input { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; padding: 0; opacity: 0; cursor: pointer; }
 .empty { padding: 24px 16px; text-align: center; }
 dialog { width: min(560px, 100vw); max-width: 100vw; max-height: 92vh; border: 0; border-radius: 20px; padding: 0; background: var(--card); color: inherit; }
 dialog::backdrop { background: #0008; }
@@ -190,6 +188,11 @@ class Base extends HTMLElement {
 
   num(n, digits = 2) {
     return n.toLocaleString(this._hass.language || "en", { maximumFractionDigits: digits });
+  }
+
+  /** Et tal til et felt, uden punktum ved tusinder. Ellers bliver 1.000 læst som 1. */
+  plain(n, digits = 2) {
+    return n.toLocaleString(this._hass.language || "en", { maximumFractionDigits: digits, useGrouping: false });
   }
 
   money(n) {
@@ -529,8 +532,8 @@ class WattMatePanel extends Base {
     const kind = () => {
       const [, da, en, hours, use, pause] = KINDS[form.elements.kind.value];
       if (!named) form.elements.name.value = this.lang ? en : da;
-      form.elements.hours.value = this.num(hours);
-      form.elements.kwh.value = this.num(use);
+      form.elements.hours.value = this.plain(hours);
+      form.elements.kwh.value = this.plain(use);
       form.elements.watts.value = form.elements.watts.value || "10";
       form.elements.pause.value = pause;
     };
@@ -568,7 +571,7 @@ class WattMatePanel extends Base {
       <label>${this.t("source")}<select name="price">${this.options([["", say(this.lang, "choose")], ...sources], s.price)}</select></label><small>${this.t(sources.length ? "sourceHint" : "noSources")}</small>
       <details ${mine ? "hidden" : ""} ${s.tomorrow ? "open" : ""}><summary>${this.t("tomorrowSource")}</summary><label>${this.t("tomorrowSource")}<select name="tomorrow">${this.options([["", say(this.lang, "same")], ...sources.filter(([id]) => !id.startsWith("nordpool:") && id !== "stromligning")], s.tomorrow)}</select></label><small>${this.t("tomorrowHint")}</small></details>
       <details ${mine ? "hidden" : ""} ${s.vat || s.extra || s.tariffs.length ? "open" : ""}><summary>${this.t("onTop")}</summary><small>${this.t("onTopHint")}</small>
-        <div class="two">${this.field("vat", s.vat ? this.num(s.vat) : "", 'inputmode="decimal"')}${this.field("extra", s.extra ? this.num(s.extra, 4) : "", 'inputmode="decimal"')}</div>
+        <div class="two">${this.field("vat", s.vat ? this.plain(s.vat) : "", 'inputmode="decimal"')}${this.field("extra", s.extra ? this.plain(s.extra, 4) : "", 'inputmode="decimal"')}</div>
         <h3>${this.t("tariffs")}</h3><div id="tariffs">${s.tariffs.map((t) => this.tariff(t)).join("")}</div><button class="btn" type="button" data-act="add-tariff" style="margin-top:8px">＋ ${this.t("addTariff")}</button></details>
       <h3>${this.t("phones")}</h3>${phones.map((p) => `<label class="check"><input type="checkbox" name="phone" value="${esc(p)}" ${s.phones.includes(p) ? "checked" : ""}>${esc(p.replace("mobile_app_", "").replaceAll("_", " "))}</label>`).join("") || `<p class="sub">${this.t("noPhones")}</p>`}
       <label>${this.t("morning")}<select name="morning">${this.options([["", say(this.lang, "never")], ...hours], s.morning === null ? "" : String(s.morning))}</select></label>

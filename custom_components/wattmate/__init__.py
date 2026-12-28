@@ -324,8 +324,8 @@ def _register_services(hass: HomeAssistant) -> None:
         """Den billigste start for en maskine, eller for et antal timer."""
         data, found = call.data, mate()
         book, now = found.book, found.now
-        if name := data.get("machine"):
-            key = _find(book, name)
+        if "machine" in data:
+            key = _find(book, data["machine"])
             row, shape = book.best(key, found.prices, now, found.zone), book.usual(key)["shape"]
         else:
             shape = flat(data["hours"], data["kwh"])

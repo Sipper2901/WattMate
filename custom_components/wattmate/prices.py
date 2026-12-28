@@ -199,7 +199,8 @@ def _clash(start: datetime, length: timedelta, quiet: tuple[int, int], zone: tzi
     while length > timedelta(0):
         local = start.astimezone(zone)
         minute = local.hour * 60 + local.minute
-        if within(minute, first, last):
+        # De stille timer kan også begynde midt i kvarteret
+        if within(minute, first, last) or (first - minute) % 1440 < 15:
             return True
         start += QUARTER
         length -= QUARTER
