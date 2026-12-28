@@ -7,7 +7,7 @@ const root = new URL("../custom_components/wattmate/", import.meta.url);
 const read = (name) => fs.readFileSync(new URL(name, root), "utf8");
 
 test("alle tekster findes på begge sprog og bliver brugt", () => {
-  const code = read("frontend/wattmate.js");
+  const code = read("frontend/wattmate.js") + read("frontend/price.js");
   for (const [key, pair] of Object.entries(TEXT)) {
     assert.equal(pair.length, 2, key);
     assert.ok(pair.every(Boolean), key);
@@ -16,7 +16,7 @@ test("alle tekster findes på begge sprog og bliver brugt", () => {
     if (["cheap", "normal", "dear", "cardTitle", "own", "extra"].includes(key) || /^p_/.test(key)) continue; // prisniveau og kortets opsætning
     if (!key.startsWith("e_")) assert.ok(code.includes(`"${key}"`), `${key} bruges ikke`);
   }
-  for (const [, key] of code.matchAll(/this\.t\("(\w+)"/g)) assert.ok(TEXT[key], key);
+  for (const [, key] of code.matchAll(/(?:this|app)\.t\("(\w+)"/g)) assert.ok(TEXT[key], key);
   for (const [, key] of code.matchAll(/say\([\w.]+, "(\w+)"/g)) assert.ok(TEXT[key], key);
 });
 test("slags og typiske tal er de samme som i Python", () => {
@@ -36,4 +36,25 @@ test("tal i felter har ingen punktum ved tusinder", () => {
   const plain = new Function("n", "digits = 2", code.match(/ {2}plain\(n, digits = 2\) \{\n([\s\S]*?)\n {2}\}/)[1]);
   assert.equal(plain.call({ _hass: { language: "da" } }, 1250.5), "1250,5");
   for (const line of code.split("\n")) assert.ok(!/(this\.field\([^)]*|\.value = [^;]*)this\.num\(/.test(line), line);
+});
+
+test("tekst på en valgt farve kan altid læses", async () => {
+  const { on } = await import("../custom_components/wattmate/frontend/look.js");
+  const light = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0);
+  for (let n = 0; n < 4096; n += 7) {
+    const color = `#${[...n.toString(16).padStart(3, "0")].map((c) => c + c).join("")}`;
+    const [a, b] = [light(color), light(on(color))].sort((x, y) => y - x);
+    assert.ok((a + 0.05) / (b + 0.05) >= 4, `${color} ${on(color)}`);
+  }
+});
+test("alle måder at vise prisen på virker, også uden priser og forbrug", async () => {
+  const { DESIGNS, priceView } = await import("../custom_components/wattmate/frontend/price.js");
+  const hour = (h) => new Date(Date.UTC(2026, 0, 1, h)).toISOString();
+  const app = (data) => ({ lang: 0, data: { price: 1.5, level: "dear", now: hour(8), hours: [], machines: [], ...data }, t: (k, v) => say(0, k, v), time: String, clock: String, money: (n) => `${n} kr.`, zone: () => ({ timeZone: "Europe/Copenhagen" }), chart: () => "", watts: () => null, wattText: () => "", costText: () => "" });
+  const hours = Array.from({ length: 30 }, (_, i) => ({ start: hour(8 + i), price: i, level: "cheap" }));
+  const machines = [{ kind: "washer", name: "<b>", best: { start: hour(12) } }, { kind: "dryer", name: "T", plan: { start: hour(12) } }, { kind: "car", name: "B", best: { start: hour(12) } }];
+  for (const [design] of DESIGNS) for (const data of [{}, { price: null, level: null }, { hours, machines }]) {
+    const html = priceView(app(data), design);
+    assert.ok(!/undefined|NaN|<b>:/.test(html), `${design}: ${html}`);
+  }
 });

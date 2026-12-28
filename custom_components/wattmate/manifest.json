@@ -1,7 +1,7 @@
 {
   "domain": "wattmate",
   "name": "WattMate",
-  "after_dependencies": ["mobile_app", "nordpool"],
+  "after_dependencies": ["home_connect", "mobile_app", "nordpool"],
   "codeowners": ["@Sipper2901"],
   "config_flow": true,
   "dependencies": ["frontend", "http", "panel_custom", "websocket_api"],
@@ -11,5 +11,5 @@
   "issue_tracker": "https://github.com/Sipper2901/WattMate/issues",
   "requirements": [],
   "single_config_entry": true,
-  "version": "0.4.0"
+  "version": "0.5.0"
 }

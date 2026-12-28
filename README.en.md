@@ -16,16 +16,23 @@
 - ✏️ **Without a meter an estimate is used**, and you can change it. Tap *Started now* when you start the machine.
 - 🔔 **A message on your phone** when it's time, and when a machine with a meter is done.
 - ▶️ **Start it automatically** if Home Assistant can turn the machine on, and only when you have planned it.
+- 🍽️ **The dishwasher in one tap.** Choose a programme and start it now, when it is cheapest or at a set time, and say when it must be done. You see the price of the cheapest time at night, in the morning, afternoon and evening, and for every half hour of the next day. Bosch, Siemens and others with Home Connect are found by themselves.
+- 🔌 **Other brands** work too: choose the switch, button or script that starts the machine, and the list of programmes if there is one.
+- 🪄 **All by itself.** Turn on automatic, and it is planned for the cheapest time when it is loaded and ready.
+- 🧺 **The washing machine** you start yourself: see when it is cheapest, which delay to set, and get a message when it is time.
+- 🎨 **Several styles for the price card**, with your own colours.
 - 🌙 **Your rules.** Choose when it must be done and when it mustn't make noise.
 - 💰 **Cost and savings** for every run. Measured and estimated are kept apart.
 - 📊 **The price hour by hour**, and a morning message with the day's cheapest hours if you like.
 - 💾 **Export and import.** Download everything as one file under the cog, and import it again here or in another Home Assistant.
+- 🎨 **Your own look.** Tap the palette at the top and choose colour, style and light or dark. It follows you on every screen.
 
 ## Together with the other Mate apps
 
 - ⚠️ **[FixMate](https://github.com/Sipper2901/FixMate):** If a machine uses at least 30 % more power than usual, you get a task.
 - 🔁 **[FixMate](https://github.com/Sipper2901/FixMate)** can also count runs, so you are told about service after e.g. 50 washes.
 - 🖨️ **[PrintMate](https://github.com/Sipper2901/PrintMate)** and **[MenuMate](https://github.com/Sipper2901/MenuMate)** ask WattMate for the cheapest time for long prints and slow dishes.
+- 🏠 **[RoomMate](https://github.com/Sipper2901/RoomMate)** gets a bar at the bottom with use and price right now. Tap the dishwasher in the home to start or plan it.
 - 🧊 **[RoomMate](https://github.com/Sipper2901/RoomMate)** and **[PostMate](https://github.com/Sipper2901/PostMate)** show which machines are running.
 
 You don't need the other apps. If one isn't installed, anything that belongs to it isn't shown at all.
@@ -60,6 +67,7 @@ If your sensor only has the raw price, enter VAT, fee and grid tariff under *VAT
 |---|---|
 | `wattmate.get_best_time` | Answers with the cheapest start for a `machine`, or for a number of `hours` and `kwh`, optionally done by `ready` |
 | `wattmate.plan` | Plans a `machine` for the cheapest time. With `start_it` it is turned on |
+| `wattmate.start` | Starts a `machine` now, optionally with a `program` |
 
 The event `wattmate_run_done` is sent when a machine with a meter is done. There are also sensors for the price now, price level, next planned start and this month's savings.
 

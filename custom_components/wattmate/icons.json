@@ -21,6 +21,9 @@
     },
     "plan": {
       "service": "mdi:calendar-clock"
+    },
+    "start": {
+      "service": "mdi:play-circle"
     }
   }
 }

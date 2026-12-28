@@ -60,6 +60,27 @@
     },
     "starter": {
       "message": "Vælg først, hvad der starter maskinen"
+    },
+    "running": {
+      "message": "Maskinen kører allerede eller venter på at starte"
+    },
+    "remote": {
+      "message": "Luk lågen, og tryk på Fjernstart på maskinen"
+    },
+    "offline": {
+      "message": "Maskinen svarer ikke"
+    },
+    "nostart": {
+      "message": "Maskinen gik ikke i gang"
+    },
+    "machine": {
+      "message": "Maskinen sagde nej"
+    },
+    "program": {
+      "message": "Maskinen har ikke det program"
+    },
+    "far": {
+      "message": "Maskinen kan højst vente et døgn"
     }
   },
   "services": {
@@ -82,6 +103,10 @@
         "ready": {
           "name": "Færdig senest",
           "description": "Klokkeslæt."
+        },
+        "program": {
+          "name": "Program",
+          "description": "Som det hedder i Home Connect, fx dishcare_dishwasher_program_eco_50. Tom er det, der plejer at blive brugt."
         }
       }
     },
@@ -96,6 +121,28 @@
         "start_it": {
           "name": "Start den selv",
           "description": "Ellers får du kun en besked."
+        },
+        "ready": {
+          "name": "Færdig senest",
+          "description": "Klokkeslæt. Tom er maskinens egen grænse."
+        },
+        "program": {
+          "name": "Program",
+          "description": "Som det hedder i Home Connect, fx dishcare_dishwasher_program_eco_50. Tom er det, der plejer at blive brugt."
+        }
+      }
+    },
+    "start": {
+      "name": "Start maskine nu",
+      "description": "Starter en maskine, som WattMate kan tænde, og sender besked om, hvordan det gik.",
+      "fields": {
+        "machine": {
+          "name": "Maskine",
+          "description": "Navnet i WattMate."
+        },
+        "program": {
+          "name": "Program",
+          "description": "Som det hedder i Home Connect, fx dishcare_dishwasher_program_eco_50. Tom er det, der plejer at blive brugt."
         }
       }
     }

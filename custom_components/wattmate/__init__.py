@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Awaitable, Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -28,9 +28,11 @@ from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
 from homeassistant.util import dt as dt_util
 
-from .book import Book, BookError, flat
+from . import house
+from .book import Book, BookError, clock, flat
 from .const import DOMAIN, PANEL_URL, SIGNAL, STATIC_URL
 from .coordinator import WattMate, WattMateEntry
+from .prices import moment
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 PLATFORMS = ["sensor"]
@@ -117,6 +119,15 @@ def _when(value: Any) -> datetime:
     return dt_util.as_utc(when)
 
 
+def _next(mate: WattMate, value: Any) -> datetime | None:
+    """ "07:30" er næste gang, klokken er det derhjemme."""
+    if (minutes := clock(value)) is None:
+        return None
+    day = mate.now.astimezone(mate.zone).date()
+    when = moment(day, minutes, mate.zone)
+    return when if when > mate.now else moment(day + timedelta(days=1), minutes, mate.zone)
+
+
 async def _machine(mate: WattMate, data: dict[str, Any]) -> Any:
     key = mate.book.save_machine(data["machine"])
     await mate.changed()
@@ -129,11 +140,34 @@ async def _remove_machine(mate: WattMate, data: dict[str, Any]) -> None:
 
 
 async def _plan(mate: WattMate, data: dict[str, Any]) -> None:
-    mate.book.plan(data["id"], _when(data["start"]), bool(data.get("auto")), mate.now)
+    start = _next(mate, data.get("at")) or _when(data["start"])
+    program = str(data.get("program") or "")[:120]
+    mate.book.plan(data["id"], start, bool(data.get("auto")), mate.now, program)
     await mate.changed()
 
 
+async def _offer(mate: WattMate, data: dict[str, Any]) -> Any:
+    program, ready = str(data.get("program") or ""), clock(data.get("ready"))
+    return mate.offer(data["id"], program, ready, _next(mate, data.get("at")))
+
+
+async def _run(mate: WattMate, data: dict[str, Any]) -> Any:
+    start = _next(mate, data.get("at")) or (_when(data["start"]) if data.get("start") else None)
+    return await mate.begin(data["id"], str(data.get("program") or ""), start)
+
+
+async def _stop(mate: WattMate, data: dict[str, Any]) -> None:
+    await mate.halt(data["id"])
+
+
+async def _silent(mate: WattMate, data: dict[str, Any]) -> None:
+    await mate.silent(data["id"], bool(data["on"]))
+
+
 async def _cancel(mate: WattMate, data: dict[str, Any]) -> None:
+    if (mate.book.machine(data["id"])["plan"] or {}).get("own"):
+        await mate.halt(data["id"])  # planen ligger i maskinen
+        return
     mate.book.cancel(data["id"])
     await mate.changed()
 
@@ -181,7 +215,8 @@ async def _deal(mate: WattMate, data: dict[str, Any]) -> None:
 
 
 async def _sources(mate: WattMate, data: dict[str, Any]) -> Any:
-    return {"sources": mate.sources()}
+    await mate.find_house()
+    return {"sources": mate.sources(), "meters": house.meters(mate.hass)}
 
 
 async def _test(mate: WattMate, data: dict[str, Any]) -> Any:
@@ -193,6 +228,10 @@ ACTIONS: dict[str, Action] = {
     "remove_machine": _remove_machine,
     "plan": _plan,
     "cancel": _cancel,
+    "offer": _offer,
+    "run": _run,
+    "stop": _stop,
+    "silent": _silent,
     "started": _started,
     "remove_run": _remove_run,
     "calm": _calm,
@@ -333,7 +372,10 @@ def _register_services(hass: HomeAssistant) -> None:
         book, now = found.book, found.now
         if "machine" in data:
             key = _find(book, data["machine"])
-            row, shape = book.best(key, found.prices, now, found.zone), book.usual(key)["shape"]
+            program = data.get("program", "")
+            ready = _minutes(data["ready"]) if "ready" in data else -1
+            row = book.best(key, found.prices, now, found.zone, program, ready)
+            shape = book.usual(key, program)["shape"]
         else:
             shape = flat(data["hours"], data["kwh"])
             ready = _minutes(data.get("ready"))
@@ -351,12 +393,29 @@ def _register_services(hass: HomeAssistant) -> None:
     async def get_best_time(call: ServiceCall) -> ServiceResponse:
         return best(call)
 
+    async def run(key: str, program: str, start: datetime | None) -> None:
+        """Start en maskine fra Home Connect, og sig på telefonen, hvad der skete."""
+        try:
+            answer = await mate().begin(key, program, start)
+        except BookError as err:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key=str(err)
+            ) from err
+        await mate().told(key, program, answer)
+
+    async def start(call: ServiceCall) -> None:
+        await run(_find(mate().book, call.data["machine"]), call.data.get("program", ""), None)
+
     async def plan(call: ServiceCall) -> None:
         row, book = best(call), mate().book
         key = _find(book, call.data["machine"])
         auto = call.data["start_it"]
+        program = call.data.get("program", "")
+        if auto and book.machine(key)["starter"]:
+            await run(key, program, _when(row["start"]))
+            return
         try:
-            book.plan(key, _when(row["start"]), auto, mate().now)
+            book.plan(key, _when(row["start"]), auto, mate().now, program)
         except BookError as err:
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key=str(err)
@@ -373,6 +432,7 @@ def _register_services(hass: HomeAssistant) -> None:
                 vol.Optional("hours", default=2): vol.All(vol.Coerce(float), vol.Range(0.25, 24)),
                 vol.Optional("kwh", default=1): vol.All(vol.Coerce(float), vol.Range(0.01, 200)),
                 vol.Optional("ready"): cv.time,
+                vol.Optional("program"): cv.string,
             }
         ),
         supports_response=SupportsResponse.ONLY,
@@ -385,6 +445,14 @@ def _register_services(hass: HomeAssistant) -> None:
             {
                 vol.Required("machine"): cv.string,
                 vol.Optional("start_it", default=False): cv.boolean,
+                vol.Optional("ready"): cv.time,
+                vol.Optional("program"): cv.string,
             }
         ),
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "start",
+        start,
+        vol.Schema({vol.Required("machine"): cv.string, vol.Optional("program"): cv.string}),
     )
