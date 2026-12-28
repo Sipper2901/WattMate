@@ -141,7 +141,7 @@ class Prices:
         middle = below + same / 2
         return "cheap" if middle < 1 / 3 else "dear" if middle > 2 / 3 else "normal"
 
-    def best(
+    def starts(
         self,
         now: datetime,
         shape: list[float],
@@ -149,33 +149,45 @@ class Prices:
         ready: int | None = None,
         quiet: tuple[int, int] | None = None,
         until: datetime | None = None,
-    ) -> dict[str, Any] | None:
-        """Den billigste start. ready = færdig senest klokken (minutter efter midnat).
+    ) -> list[tuple[datetime, float]]:
+        """Alle mulige starter og deres pris, kvarter for kvarter.
+
+        ready = færdig senest klokken (minutter efter midnat).
         quiet = (fra, til) i minutter efter midnat, hvor maskinen ikke må køre.
         until = et bestemt tidspunkt, den skal være færdig."""
         if self.end is None or not shape:
-            return None
+            return []
         length = QUARTER * len(shape)
         start = ceil(now)
         limit = self.end if until is None else min(self.end, until)
         if ready is not None:
             local = now.astimezone(zone)
             day = local.date()
-            last = _clock(day, ready, zone)
+            last = moment(day, ready, zone)
             # Kan den ikke nå det i dag, er det i morgen, der menes
             if last < start + length:
-                last = _clock(day + timedelta(days=1), ready, zone)
+                last = moment(day + timedelta(days=1), ready, zone)
             limit = min(limit, last)
-        found = None
+        found = []
         while start + length <= limit:
             if not (quiet and _clash(start, length, quiet, zone)):
                 cost = self.cost(start, shape)
-                if cost is not None and (found is None or cost < found[1] - 1e-9):
-                    found = (start, cost)
+                if cost is not None:
+                    found.append((start, cost))
             start += QUARTER
+        return found
+
+    def best(
+        self, now: datetime, shape: list[float], *rules: Any, **more: Any
+    ) -> dict[str, Any] | None:
+        """Den billigste start, og den tidligste, når flere koster det samme."""
+        found = None
+        for row in self.starts(now, shape, *rules, **more):
+            if found is None or row[1] < found[1] - 1e-9:
+                found = row
         if found is None:
             return None
-        return {"start": found[0], "end": found[0] + length, "cost": found[1]}
+        return {"start": found[0], "end": found[0] + QUARTER * len(shape), "cost": found[1]}
 
 
 def within(minute: int, first: int, last: int) -> bool:
@@ -190,7 +202,7 @@ def ceil(when: datetime) -> datetime:
     return when + (QUARTER - past if past else past)
 
 
-def _clock(day: Any, minutes: int, zone: tzinfo) -> datetime:
+def moment(day: Any, minutes: int, zone: tzinfo) -> datetime:
     local = datetime(day.year, day.month, day.day, minutes // 60, minutes % 60, tzinfo=zone)
     return local.astimezone(UTC)
 

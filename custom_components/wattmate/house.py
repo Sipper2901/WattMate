@@ -1,0 +1,66 @@
+"""Hele husets forbrug lige nu: hvilken måler fortæller det?"""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from homeassistant.core import HomeAssistant, State, callback
+
+UNITS = {"W": 1, "kW": 1000, "MW": 1_000_000}
+# Navne, der plejer at være hele huset. De står i den rækkefølge, vi tror mest på
+LIKELY = (
+    r"watts_live|eloverblik|kamstrup|p1_meter|elmaaler|elmåler|electricity_meter|smart_meter",
+    r"hele_huset|whole_house|house_power|home_power|husets|house_consumption|home_consumption",
+    r"nuvaerende_elforbrug|current_consumption|power_consumption$|grid_power|mains",
+)
+
+
+def watts(state: State | None) -> float | None:
+    """Målerens tal i watt. None = den svarer ikke."""
+    if state is None:
+        return None
+    factor = UNITS.get(str(state.attributes.get("unit_of_measurement")))
+    try:
+        return None if factor is None else float(state.state) * factor
+    except ValueError:
+        return None
+
+
+@callback
+def meters(hass: HomeAssistant) -> list[dict[str, str]]:
+    """Alle målere af watt, til listen i indstillingerne."""
+    rows = [
+        {"id": s.entity_id, "name": s.name}
+        for s in hass.states.async_all("sensor")
+        if str(s.attributes.get("unit_of_measurement")) in UNITS
+        and s.attributes.get("device_class", "power") == "power"
+    ]
+    return sorted(rows, key=lambda r: r["name"].casefold())
+
+
+@callback
+def guess(hass: HomeAssistant) -> str:
+    """Den, der ligner hele huset mest. Den bliver kun foreslået, aldrig brugt uden et ja."""
+    found = [row["id"] for row in meters(hass) if watts(hass.states.get(row["id"])) is not None]
+    for pattern in LIKELY:
+        if hits := [e for e in found if re.search(pattern, e)]:
+            return min(hits, key=len)
+    return ""
+
+
+async def from_energy(hass: HomeAssistant) -> str:
+    """Måleren fra Home Assistants eget energi-overblik, hvis den er valgt der."""
+    if "energy" not in hass.config.components:
+        return ""
+    from homeassistant.components.energy.data import async_get_manager  # noqa: PLC0415
+
+    data: Any = (await async_get_manager(hass)).data or {}
+    for source in data.get("energy_sources", []):
+        if source.get("type") != "grid":
+            continue
+        for row in (source, *(source.get("power") or [])):
+            entity = str(row.get("stat_rate") or "")
+            if entity.startswith("sensor.") and hass.states.get(entity):
+                return entity
+    return ""

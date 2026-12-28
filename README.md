@@ -16,16 +16,23 @@
 - ✏️ **Uden måler bruges et skøn**, som du kan rette. Tryk *Startet nu*, når du starter maskinen.
 - 🔔 **Besked på telefonen**, når det er tid, og når en maskine med måler er færdig.
 - ▶️ **Start den selv**, hvis Home Assistant kan tænde maskinen, og kun når du har planlagt det.
+- 🍽️ **Opvaskemaskinen på ét tryk.** Vælg program, og start den nu, når det er billigst, eller på et bestemt tidspunkt, og sæt, hvornår den senest skal være færdig. Du ser prisen for det billigste tidspunkt nat, morgen, eftermiddag og aften, og for hver halve time det næste døgn. Bosch, Siemens og andre med Home Connect findes af sig selv.
+- 🔌 **Andre mærker** virker også: vælg den kontakt, knap eller det script, der starter maskinen, og evt. listen med programmer.
+- 🪄 **Helt af sig selv.** Slå automatik til, så bliver den planlagt til den billigste tid, når den er fyldt og klar.
+- 🧺 **Vaskemaskinen**, du selv starter: se, hvornår det er billigst, hvor lang udskudt start du skal vælge, og få besked, når det er nu.
+- 🎨 **Priskort i flere udgaver** med dine egne farver.
 - 🌙 **Dine regler.** Vælg, hvornår den skal være færdig, og hvornår den ikke må larme.
 - 💰 **Pris og besparelse** for hver kørsel. Målt og skønnet står hver for sig.
 - 📊 **Elprisen time for time**, og en morgenbesked med dagens billigste timer, hvis du vil.
 - 💾 **Eksport og import.** Hent alt som én fil under tandhjulet, og hent det ind igen her eller i et andet Home Assistant.
+- 🎨 **Dit eget udseende.** Tryk på paletten øverst, og vælg farve, stil og lys eller mørk. Det følger dig på alle skærme.
 
 ## Sammen med de andre Mate-apps
 
 - ⚠️ **[FixMate](https://github.com/Sipper2901/FixMate):** Bruger en maskine mindst 30 % mere strøm end normalt, kommer der en opgave.
 - 🔁 **[FixMate](https://github.com/Sipper2901/FixMate)** kan også tælle kørsler, så du får besked om service efter fx 50 vaske.
 - 🖨️ **[PrintMate](https://github.com/Sipper2901/PrintMate)** og **[MenuMate](https://github.com/Sipper2901/MenuMate)** spørger WattMate om det billigste tidspunkt til lange prints og langtidsretter.
+- 🏠 **[RoomMate](https://github.com/Sipper2901/RoomMate)** får en bjælke nederst med forbrug og pris lige nu. Tryk på opvaskemaskinen i huset for at starte eller planlægge den.
 - 🧊 **[RoomMate](https://github.com/Sipper2901/RoomMate)** og **[PostMate](https://github.com/Sipper2901/PostMate)** viser, hvilke maskiner der kører.
 
 Du behøver ikke de andre apps. Er en af dem ikke installeret, vises det, der hører til den, slet ikke.
@@ -60,6 +67,7 @@ Har din sensor kun den rå pris, så skriv moms, tillæg og nettarif under *Moms
 |---|---|
 | `wattmate.get_best_time` | Svarer med den billigste start for en `machine`, eller for et antal `hours` og `kwh`, evt. færdig senest `ready` |
 | `wattmate.plan` | Planlægger en `machine` til den billigste tid. Med `start_it` bliver den tændt |
+| `wattmate.start` | Starter en `machine` nu, evt. med et `program` |
 
 Hændelsen `wattmate_run_done` sendes, når en maskine med måler er færdig. Der er også sensorer for prisen nu, prisniveau, næste planlagte start og månedens besparelse.
 

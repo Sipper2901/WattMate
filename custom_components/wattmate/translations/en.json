@@ -60,6 +60,27 @@
     },
     "starter": {
       "message": "First choose what starts the machine"
+    },
+    "running": {
+      "message": "The machine is already running or waiting to start"
+    },
+    "remote": {
+      "message": "Close the door and press Remote Start on the machine"
+    },
+    "offline": {
+      "message": "The machine isn't answering"
+    },
+    "nostart": {
+      "message": "The machine didn't start"
+    },
+    "machine": {
+      "message": "The machine refused"
+    },
+    "program": {
+      "message": "The machine doesn't have that program"
+    },
+    "far": {
+      "message": "The machine can wait 24 hours at most"
     }
   },
   "services": {
@@ -82,6 +103,10 @@
         "ready": {
           "name": "Done by",
           "description": "Time of day."
+        },
+        "program": {
+          "name": "Program",
+          "description": "As named in Home Connect, e.g. dishcare_dishwasher_program_eco_50. Empty is the one usually used."
         }
       }
     },
@@ -96,6 +121,28 @@
         "start_it": {
           "name": "Start it automatically",
           "description": "Otherwise you only get a message."
+        },
+        "ready": {
+          "name": "Done by",
+          "description": "Time of day. Empty is the machine's own limit."
+        },
+        "program": {
+          "name": "Program",
+          "description": "As named in Home Connect, e.g. dishcare_dishwasher_program_eco_50. Empty is the one usually used."
+        }
+      }
+    },
+    "start": {
+      "name": "Start machine now",
+      "description": "Starts a machine WattMate can turn on, and sends a message about how it went.",
+      "fields": {
+        "machine": {
+          "name": "Machine",
+          "description": "The name in WattMate."
+        },
+        "program": {
+          "name": "Program",
+          "description": "As named in Home Connect, e.g. dishcare_dishwasher_program_eco_50. Empty is the one usually used."
         }
       }
     }
