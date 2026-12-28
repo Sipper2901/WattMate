@@ -148,14 +148,16 @@ class Prices:
         zone: tzinfo,
         ready: int | None = None,
         quiet: tuple[int, int] | None = None,
+        until: datetime | None = None,
     ) -> dict[str, Any] | None:
         """Den billigste start. ready = færdig senest klokken (minutter efter midnat).
-        quiet = (fra, til) i minutter efter midnat, hvor maskinen ikke må køre."""
+        quiet = (fra, til) i minutter efter midnat, hvor maskinen ikke må køre.
+        until = et bestemt tidspunkt, den skal være færdig."""
         if self.end is None or not shape:
             return None
         length = QUARTER * len(shape)
         start = ceil(now)
-        limit = self.end
+        limit = self.end if until is None else min(self.end, until)
         if ready is not None:
             local = now.astimezone(zone)
             day = local.date()

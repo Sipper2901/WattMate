@@ -21,6 +21,15 @@
 - 📊 **The price hour by hour**, and a morning message with the day's cheapest hours if you like.
 - 💾 **Export and import.** Download everything as one file under the cog, and import it again here or in another Home Assistant.
 
+## Together with the other Mate apps
+
+- ⚠️ **[FixMate](https://github.com/Sipper2901/FixMate):** If a machine uses at least 30 % more power than usual, you get a task.
+- 🔁 **[FixMate](https://github.com/Sipper2901/FixMate)** can also count runs, so you are told about service after e.g. 50 washes.
+- 🖨️ **[PrintMate](https://github.com/Sipper2901/PrintMate)** and **[MenuMate](https://github.com/Sipper2901/MenuMate)** ask WattMate for the cheapest time for long prints and slow dishes.
+- 🧊 **[RoomMate](https://github.com/Sipper2901/RoomMate)** and **[PostMate](https://github.com/Sipper2901/PostMate)** show which machines are running.
+
+You don't need the other apps. If one isn't installed, anything that belongs to it isn't shown at all.
+
 ## Installation
 
 1. Open Marketplace (formerly HACS) in Home Assistant, tap the three dots and choose **Custom repositories**.

@@ -36,6 +36,10 @@ SETTINGS: dict[str, Any] = {
 }  # fmt: skip
 LATE = timedelta(minutes=30)  # er en plan mere forsinket, starter den ikke af sig selv
 GAP = timedelta(minutes=5)  # længere tid mellem to målinger af watt bliver ikke gættet
+# Maskiner, der bruger nogenlunde det samme hver gang, så et spring er værd at sige
+STEADY = ("washer", "dryer", "dishwasher")
+ODD = 1.3  # så meget mere end det normale er for meget
+ODD_RUNS, ODD_BEFORE = 3, 8  # så mange kørsler i træk, og så mange før dem at sammenligne med
 TOP = 50_000  # watt. Et større tal er en fejl i måleren
 
 
@@ -140,6 +144,10 @@ def flat(hours: float, kwh: float) -> list[float]:
     return [kwh * min(1, quarters - i) / quarters for i in range(count)]
 
 
+def _middle(rows: list[float]) -> float:
+    return sorted(rows)[len(rows) // 2]
+
+
 class Book:
     """Al data som almindelige ordbøger, så den kan gemmes direkte."""
 
@@ -148,6 +156,15 @@ class Book:
         self.machines: dict[str, dict[str, Any]] = data.get("machines") or {}
         self.runs: list[dict[str, Any]] = data.get("runs") or []
         self.settings: dict[str, Any] = {**SETTINGS, **(data.get("settings") or {})}
+        for key, machine in self.machines.items():
+            machine.setdefault("watch", machine["kind"] in STEADY)
+            machine.setdefault("odd", None)
+            machine.setdefault("calm", None)
+            if not machine.get("total"):  # fra før der blev talt: begynd med det, der huskes
+                rows = [r for r in self.runs if r["machine"] == key]
+                machine["total"] = {"runs": 0, "hours": 0.0}
+                for row in rows:
+                    self._tally(row, 1)
 
     def dump(self) -> dict[str, Any]:
         return {"machines": self.machines, "runs": self.runs, "settings": self.settings}
@@ -172,7 +189,11 @@ class Book:
                 }
                 if not ROW_ID.match(key):
                     raise BookError("backup")
-                book.machines[key] = book.machines.pop(book.save_machine(row))
+                new = book.machines[key] = book.machines.pop(book.save_machine(row))
+                new["total"] = {
+                    "runs": int(_number(machine["total"]["runs"], 0, 1e7) or 0),
+                    "hours": _number(machine["total"]["hours"], 0, 1e7) or 0.0,
+                }
             book.runs = [_run(r) for r in raw.runs[-MAX_RUNS:]]
             tariffs = [
                 {**t, "from": _time_text(t["from"]), "to": _time_text(t["to"])}
@@ -240,12 +261,18 @@ class Book:
             "quiet": [first, last] if first is not None else None,
             "starter": starter,
             "tell": bool(raw.get("tell")),
+            "watch": bool(raw.get("watch", old.get("watch", kind in STEADY))),
+            "odd": old.get("odd") if meter == old.get("meter") else None,
+            "calm": old.get("calm"),
+            "total": old.get("total") or {"runs": 0, "hours": 0.0},
             "plan": old.get("plan"),
             "run": old.get("run") if meter == old.get("meter") else None,
             "last": old.get("last") if meter == old.get("meter") else None,
         }
         if row["plan"] and not starter:
             row["plan"] = {**row["plan"], "auto": False}
+        if not row["watch"]:
+            row["odd"] = None
         key = key or uuid.uuid4().hex[:12]
         self.machines[key] = row
         return key
@@ -331,11 +358,64 @@ class Book:
             if run[field] is not None:
                 run[field] = round(run[field], 4)
         self.runs = [*self.runs, run][-MAX_RUNS:]
+        self._tally(run, 1)
         return run
 
+    def _tally(self, run: Mapping[str, Any], sign: int) -> None:
+        """Hvor meget maskinen har kørt i alt. Tallet bliver, også når gamle kørsler ryger ud."""
+        if (machine := self.machines.get(run["machine"])) is None:
+            return
+        time = datetime.fromisoformat(run["end"]) - datetime.fromisoformat(run["start"])
+        total = machine["total"]
+        machine["total"] = {
+            "runs": max(0, total["runs"] + sign),
+            "hours": round(max(0.0, total["hours"] + sign * (time / timedelta(hours=1))), 2),
+        }
+
+    # --- bruger den pludselig mere? --------------------------------------------------------
+
+    def check(self, key: str, now: datetime) -> dict[str, Any] | None:
+        """Bruger maskinen klart mere end før, flere gange i træk? Svarer kun, når det er nyt.
+
+        Et enkelt varmt program er ikke en fejl, så alle de seneste kørsler skal ligge over."""
+        machine = self.machine(key)
+        if not machine["watch"] or not machine["meter"]:
+            return None
+        rows = [
+            r["kwh"]
+            for r in self.runs
+            if r["machine"] == key
+            and r["measured"]
+            and (not machine["calm"] or r["start"] > machine["calm"])
+        ]
+        last = rows[-ODD_RUNS:]
+        # Er det allerede set, bliver der sammenlignet med det, der var normalt dengang
+        usual = machine["odd"]["usual"] if machine["odd"] else None
+        if usual is None:
+            if len(rows) < ODD_BEFORE + ODD_RUNS:
+                return None
+            usual = _middle(rows[-30 - ODD_RUNS : -ODD_RUNS])
+        if len(last) < ODD_RUNS or usual <= 0 or min(last) < usual * ODD:
+            if machine["odd"] and last and last[-1] < usual * ODD:
+                machine["odd"] = None  # det gik over igen
+            return None
+        new = machine["odd"] is None
+        machine["odd"] = {
+            "since": machine["odd"]["since"] if machine["odd"] else _iso(now),
+            "usual": round(usual, 3),
+            "more": round((_middle(last) / usual - 1) * 100),
+        }
+        return machine["odd"] if new else None
+
+    def calm(self, key: str, now: datetime) -> None:
+        """Det er i orden. Fra nu af er det nye forbrug det normale."""
+        self.machine(key).update(odd=None, calm=_iso(now))
+
     def remove_run(self, run_id: str) -> None:
-        if not any(r["id"] == run_id for r in self.runs):
+        run = next((r for r in self.runs if r["id"] == run_id), None)
+        if run is None:
             raise BookError("gone")
+        self._tally(run, -1)
         self.runs = [r for r in self.runs if r["id"] != run_id]
 
     def measure(
@@ -482,7 +562,7 @@ class Book:
             run = machine["run"]
             machines.append(
                 {
-                    **{k: v for k, v in machine.items() if k not in ("last", "run")},
+                    **{k: v for k, v in machine.items() if k not in ("last", "run", "calm")},
                     "id": key,
                     "usual": {k: v for k, v in usual.items() if k != "shape"},
                     "best": best

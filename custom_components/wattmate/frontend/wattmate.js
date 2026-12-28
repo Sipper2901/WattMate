@@ -28,7 +28,7 @@ small, .sub { color: var(--secondary-text-color); font-size: .85rem; }
 .row.late { border-color: #d9822b; }
 .row .t { flex: 1 1 60%; min-width: 0; overflow-wrap: anywhere; }
 .row .t b { display: block; }
-.link { border: 0; background: none; padding: 0; text-align: left; }
+.link { min-height: 44px; border: 0; background: none; padding: 0; text-align: left; }
 .ico { font-size: 1.6rem; }
 .btn { min-height: 44px; padding: 8px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); }
 .btn.go { background: var(--wm); border-color: var(--wm); color: #fff; font-weight: 600; }
@@ -89,6 +89,7 @@ details[open] > summary::before { content: "▾"; }
 .machine .top { display: flex; align-items: center; gap: 10px; }
 .machine .top .t { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .machine .top b { display: block; }
+.odd { margin-top: 10px; padding: 10px 12px; border-radius: 12px; border-left: 5px solid #c77700; background: color-mix(in srgb, #c77700 14%, transparent); line-height: 1.5; }
 .best { margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: var(--wm-soft); line-height: 1.6; }
 .tariff { display: grid; grid-template-columns: 1fr 1fr 44px; gap: 0 8px; align-items: end; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
 .tariff .x { grid-column: 3; grid-row: 1; }
@@ -271,8 +272,22 @@ class Base extends HTMLElement {
     else if (act === "cancel") this.do("cancel", { id });
     else if (act === "started") this.do("started", { id }).then((ok) => ok && this.toast(say(this.lang, "noted")));
     else if (act === "plan") this.planForm(id);
+    else if (act === "calm") this.do("calm", { id });
+    else if (act === "fixmate") this.go("/fixmate");
     else return false;
     return el !== null;
+  }
+
+  go(path) {
+    history.pushState(null, "", path);
+    window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+  }
+
+  /** Bruger den pludselig mere, så sig det, til nogen har set på det. */
+  odd(m) {
+    if (!m.odd) return "";
+    return `<div class="odd" role="status">⚠️ <b>${this.t("odd", { more: m.odd.more })}</b><br><small>${this.t("oddHint")}</small>
+      <div class="acts">${this.data.mates.fixmate ? `<button class="btn" data-act="fixmate">🔧 ${this.t("oddTask")}</button>` : ""}<button class="btn" data-act="calm" data-id="${esc(m.id)}">${this.t("calm")}</button></div></div>`;
   }
 
   buttons(m) {
@@ -341,7 +356,7 @@ class WattMatePanel extends Base {
     return `<div class="machine"><div class="top"><span class="ico" aria-hidden="true">${KINDS[m.kind][0]}</span>
         <div class="t"><b>${esc(m.name)}</b><small>${m.meter ? "📟 " : ""}${esc(this.hours(usual.hours))} · ${esc(this.num(usual.kwh))} kWh · ${esc(how)}</small></div>
         ${this.admin ? `<button class="x" data-act="edit-machine" data-id="${esc(m.id)}" aria-label="${this.t("editMachine")}">✏️</button>` : ""}</div>
-      <div class="best">${this.bestText(m)}</div>${this.buttons(m)}</div>`;
+      ${this.odd(m)}<div class="best">${this.bestText(m)}</div>${this.buttons(m)}</div>`;
   }
 
   hours(n) {
@@ -520,6 +535,7 @@ class WattMatePanel extends Base {
       <details ${m.starter ? "open" : ""}><summary>${this.t("starting")}</summary>
         <label>${this.t("starter")}<select name="starter">${this.options([["", say(this.lang, "noStarter")], ...starters], m.starter || "")}</select></label><small>${this.t("starterHint")}</small></details>
       <div id="metered"><label class="check"><input type="checkbox" name="tell" ${isNew || m.tell ? "checked" : ""}>${this.t("tell")}</label>
+        <label class="check"><input type="checkbox" name="watch" ${isNew || m.watch ? "checked" : ""}>${this.t("watch")}</label><small>${this.t(this.data.mates.fixmate ? "watchFix" : "watchHint")}</small>
         <details><summary>${this.t("fine")}</summary><div class="two">${this.field("watts", m.watts, 'inputmode="numeric"')}${this.field("pause", m.pause, 'inputmode="numeric"')}</div><small>${this.t("fineHint")}</small></details></div>
       <p class="err" role="alert"></p><div class="acts"><button class="btn go">${this.t("save")}</button><button class="btn" type="button" data-act="close">${this.t("cancel")}</button>${isNew ? "" : `<button class="btn bad" type="button" data-act="remove_machine" data-id="${esc(m.id)}">${this.t("remove")}</button>`}</div></form>`);
     const form = this.dialog.querySelector("form");
@@ -536,6 +552,7 @@ class WattMatePanel extends Base {
       form.elements.kwh.value = this.plain(use);
       form.elements.watts.value = form.elements.watts.value || "10";
       form.elements.pause.value = pause;
+      form.elements.watch.checked = ["washer", "dryer", "dishwasher"].includes(form.elements.kind.value);
     };
     form.elements.name.addEventListener("input", () => (named = !!form.elements.name.value));
     form.elements.meter.addEventListener("change", metered);
@@ -544,7 +561,7 @@ class WattMatePanel extends Base {
     metered();
     this.onSave = async (data) => {
       const row = Object.fromEntries(data);
-      if (await this.do("machine", { machine: { ...row, tell: !!row.tell, id: m.id || "" } })) this.dialog.close();
+      if (await this.do("machine", { machine: { ...row, tell: !!row.tell, watch: !!row.watch, id: m.id || "" } })) this.dialog.close();
     };
   }
 
@@ -747,9 +764,17 @@ class WattMateCard extends Base {
   }
 }
 
-if (!customElements.get("wattmate-panel")) {
+const register = () => {
+  if (customElements.get("wattmate-panel")) return;
   customElements.define("wattmate-panel", WattMatePanel);
   customElements.define("wattmate-card", WattMateCard);
-  window.customCards = window.customCards || [];
-  window.customCards.push({ type: "wattmate-card", name: "WattMate", description: "Elprisen nu og den billigste tid til hver maskine / The price now and the cheapest time for each machine", preview: true });
-}
+};
+// Home Assistant skifter sin liste over elementer ud, mens siden starter. Et kort, der melder sig
+// før det, er væk igen ("Konfigurationsfejl"), så vi venter, til siden er klar.
+const ready = (left) => {
+  if (!customElements.get("home-assistant") && left > 0) setTimeout(ready, 40, left - 1);
+  else register();
+};
+ready(250);
+window.customCards = window.customCards || [];
+window.customCards.push({ type: "wattmate-card", name: "WattMate", description: "Elprisen nu og den billigste tid til hver maskine / The price now and the cheapest time for each machine", preview: true });
