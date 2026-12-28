@@ -13,7 +13,7 @@ test("alle tekster findes på begge sprog og bliver brugt", () => {
     assert.ok(pair.every(Boolean), key);
     const holes = (s) => (s.match(/\{\w+\}/g) || []).sort().join();
     assert.equal(holes(pair[0]), holes(pair[1]), key);
-    if (["cheap", "normal", "dear", "cardTitle"].includes(key)) continue; // prisniveau og kortets opsætning
+    if (["cheap", "normal", "dear", "cardTitle", "own", "extra"].includes(key) || /^p_/.test(key)) continue; // prisniveau og kortets opsætning
     if (!key.startsWith("e_")) assert.ok(code.includes(`"${key}"`), `${key} bruges ikke`);
   }
   for (const [, key] of code.matchAll(/this\.t\("(\w+)"/g)) assert.ok(TEXT[key], key);
@@ -24,6 +24,9 @@ test("slags og typiske tal er de samme som i Python", () => {
   assert.deepEqual(rows, Object.entries(KINDS).map(([k, v]) => [k, v.slice(3)]));
 });
 test("fejlkoder har en tekst", () => {
-  for (const file of ["book.py", "__init__.py"]) for (const [, key] of read(file).matchAll(/BookError\("(\w+)"\)/g)) assert.ok(TEXT[`e_${key}`], key);
+  for (const file of ["book.py", "__init__.py", "coordinator.py"]) for (const [, key] of read(file).matchAll(/BookError\("(\w+)"\)/g)) assert.ok(TEXT[`e_${key}`], key);
+});
+test("prisens dele har en tekst", () => {
+  for (const key of read("danish.py").match(/PARTS = \(([^)]*)\)/)[1].match(/\w+/g)) assert.ok(TEXT[`p_${key}`], key);
 });
 test("tekst med tal i", () => assert.equal(say(0, "sent", { n: "$&2" }), "Sendt til $&2 telefoner"));

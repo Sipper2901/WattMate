@@ -83,6 +83,10 @@ details[open] > summary::before { content: "▾"; }
 .bars button.new { border-left: 1px dashed var(--secondary-text-color, #777); }
 .bars button[aria-pressed=true] i { outline: 2px solid var(--primary-text-color); }
 .axis { display: flex; justify-content: space-between; }
+.chart table { width: 100%; border-collapse: collapse; }
+.chart td, .chart th { padding: 5px 0; text-align: left; border-bottom: 1px solid var(--line); }
+.chart td:last-child, .chart th:last-child { text-align: right; }
+.chart a, .box a { color: inherit; }
 .machine { padding: 14px; margin-bottom: 10px; border-radius: 16px; border: 1px solid var(--line); background: var(--card); }
 .machine .top { display: flex; align-items: center; gap: 10px; }
 .machine .top .t { flex: 1; min-width: 0; overflow-wrap: anywhere; }
@@ -305,6 +309,13 @@ class WattMatePanel extends Base {
         ${this.data && this.admin ? `<button data-act="settings" aria-label="${this.t("settings")}">⚙️</button>` : ""}</header>
       <nav>${["now", "history"].map((k) => `<button class="${this.tab === k ? "on" : ""}" data-act="tab" data-id="${k}" aria-pressed="${this.tab === k}">${this.t(k)}</button>`).join("")}</nav>
       <main>${body}</main></div>`;
+    const split = this.main.querySelector("[data-split]");
+    if (split) split.addEventListener("toggle", () => (this.split = split.open));
+  }
+
+  get danish() {
+    const { country, currency } = this._hass.config || {};
+    return country ? country === "DK" : currency === "DKK";
   }
 
   get admin() {
@@ -314,7 +325,7 @@ class WattMatePanel extends Base {
   overview() {
     const { price, level, machines, settings } = this.data;
     const ask = this.admin ? "" : `<p class="sub">${this.t("askAdmin")}</p>`;
-    if (!settings.price) return `<div class="empty"><div class="ico">⚡</div><p>${this.t("noSource")}</p>${ask || `<button class="btn go" data-act="settings">${this.t("choosePrice")}</button>`}</div>`;
+    if (!settings.price) return `<div class="empty"><div class="ico">⚡</div><p>${this.t("noSource")}</p>${ask || `<div class="acts" style="justify-content:center">${this.danish ? `<button class="btn go" data-act="deal">🇩🇰 ${this.t("findDeal")}</button>` : ""}<button class="btn ${this.danish ? "" : "go"}" data-act="settings">${this.t("choosePrice")}</button></div>`}</div>`;
     return `<div class="now"><div style="flex:1"><small>${this.t("priceNow")}</small><b>${price === null ? "–" : `${esc(this.money(price))}`}</b><small>${this.t("perKwh")}</small></div>${level ? `<span class="badge ${level}">${this.t(level)}</span>` : ""}</div>
       ${this.chart()}
       <h2>${this.t("machines")}</h2>${machines.map((m) => this.card(m)).join("") || `<div class="empty">${this.t("noMachines")}${ask}</div>`}
@@ -353,7 +364,16 @@ class WattMatePanel extends Base {
       return `<button data-act="hour" data-id="${esc(r.start)}" class="${i && day(r.start) !== day(rows[i - 1].start) ? "new" : ""}" aria-pressed="${r === picked}" aria-label="${esc(text)}" title="${esc(text)}"><i class="${r.level}" style="height:${height.toFixed(1)}%;bottom:${bottom.toFixed(1)}%"></i></button>`;
     }).join("");
     return `<div class="chart"><div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><div style="flex:1"><b>${esc(this.time(picked.start))}</b> · ${esc(this.money(picked.price))}</div><span class="badge ${picked.level}">${this.t(picked.level)}</span></div>
-      <div class="bars">${bars}</div><div class="axis"><small>${esc(this.clock(rows[0].start))}</small><small>${esc(this.time(rows[rows.length - 1].start))}</small></div></div>`;
+      <div class="bars">${bars}</div><div class="axis"><small>${esc(this.clock(rows[0].start))}</small><small>${esc(this.time(rows[rows.length - 1].start))}</small></div>${this.parts(picked)}</div>`;
+  }
+
+  /** Hvad den valgte times pris består af. */
+  parts(row) {
+    if (this.data.settings.price !== "stromligning") return "";
+    const link = `<p style="margin:10px 0 0">${this.t("credit")} <a href="https://stromligning.dk" target="_blank" rel="noopener">Strømligning</a></p>`;
+    if (!row.parts) return link;
+    const lines = Object.entries(row.parts).map(([k, n]) => `<tr><td>${this.t(`p_${k}`)}</td><td>${esc(this.money(n))}</td></tr>`).join("");
+    return `<details ${this.split ? "open" : ""} data-split><summary>${this.t("split_price")}</summary><table>${lines}<tr><th>${this.t("p_total")}</th><th>${esc(this.money(row.price))}</th></tr></table><small>${this.t("p_vat")}</small></details>${link}`;
   }
 
   history() {
@@ -383,6 +403,9 @@ class WattMatePanel extends Base {
     else if (act === "edit-machine") this.machineForm(this.machine(id));
     else if (act === "test") this.test(el);
     else if (act === "backup") this.backup();
+    else if (act === "deal") this.dealForm();
+    else if (act === "find-address") this.findAddress(el);
+    else if (act === "address") this.useAddress(id, el);
     else if (act === "export") this.download("/api/wattmate/backup");
     else if (act === "import" && (id === "add" || this.armed(el))) this.useBackup(id, el);
     else if (act === "add-tariff") el.closest("form").querySelector("#tariffs").insertAdjacentHTML("beforeend", this.tariff({}));
@@ -539,10 +562,12 @@ class WattMatePanel extends Base {
     const phones = Object.keys((this._hass.services || {}).notify || {}).filter((n) => n.startsWith("mobile_app_"));
     for (const p of s.phones) if (!phones.includes(p)) phones.push(p);
     const hours = Array.from({ length: 24 }, (_, h) => [String(h), `${String(h).padStart(2, "0")}:00`]);
-    this.open(`${this.head(this.t("settings"))}<form>
+    const mine = s.price === "stromligning" && s.deal;
+    const deal = mine ? `<div class="best"><b>${esc(s.deal.name || say(this.lang, "ownDeal"))}</b><br>${esc(s.deal.supplier_name)}${s.deal.monthly ? ` · ${this.t("monthly", { cost: this.money(s.deal.monthly) })}` : ""}<br><small>${this.t("dealOn")}</small></div><button class="btn" type="button" data-act="deal" style="margin-top:8px">${this.t("changeDeal")}</button>` : this.danish ? `<button class="btn go" type="button" data-act="deal">🇩🇰 ${this.t("findDeal")}</button><br><small>${this.t("dealHint")}</small>` : "";
+    this.open(`${this.head(this.t("settings"))}<form>${deal}
       <label>${this.t("source")}<select name="price">${this.options([["", say(this.lang, "choose")], ...sources], s.price)}</select></label><small>${this.t(sources.length ? "sourceHint" : "noSources")}</small>
-      <details ${s.tomorrow ? "open" : ""}><summary>${this.t("tomorrowSource")}</summary><label>${this.t("tomorrowSource")}<select name="tomorrow">${this.options([["", say(this.lang, "same")], ...sources.filter(([id]) => !id.startsWith("nordpool:"))], s.tomorrow)}</select></label><small>${this.t("tomorrowHint")}</small></details>
-      <details ${s.vat || s.extra || s.tariffs.length ? "open" : ""}><summary>${this.t("onTop")}</summary><small>${this.t("onTopHint")}</small>
+      <details ${mine ? "hidden" : ""} ${s.tomorrow ? "open" : ""}><summary>${this.t("tomorrowSource")}</summary><label>${this.t("tomorrowSource")}<select name="tomorrow">${this.options([["", say(this.lang, "same")], ...sources.filter(([id]) => !id.startsWith("nordpool:") && id !== "stromligning")], s.tomorrow)}</select></label><small>${this.t("tomorrowHint")}</small></details>
+      <details ${mine ? "hidden" : ""} ${s.vat || s.extra || s.tariffs.length ? "open" : ""}><summary>${this.t("onTop")}</summary><small>${this.t("onTopHint")}</small>
         <div class="two">${this.field("vat", s.vat ? this.num(s.vat) : "", 'inputmode="decimal"')}${this.field("extra", s.extra ? this.num(s.extra, 4) : "", 'inputmode="decimal"')}</div>
         <h3>${this.t("tariffs")}</h3><div id="tariffs">${s.tariffs.map((t) => this.tariff(t)).join("")}</div><button class="btn" type="button" data-act="add-tariff" style="margin-top:8px">＋ ${this.t("addTariff")}</button></details>
       <h3>${this.t("phones")}</h3>${phones.map((p) => `<label class="check"><input type="checkbox" name="phone" value="${esc(p)}" ${s.phones.includes(p) ? "checked" : ""}>${esc(p.replace("mobile_app_", "").replaceAll("_", " "))}</label>`).join("") || `<p class="sub">${this.t("noPhones")}</p>`}
@@ -552,6 +577,119 @@ class WattMatePanel extends Base {
     this.onSave = async (data) => {
       if (await this.saveSettings(data)) this.dialog.close();
     };
+  }
+
+  // --- dansk elaftale ---
+
+  async dealForm() {
+    this.open(`${this.head(`🇩🇰 ${this.t("findDeal")}`)}<p>${this.t("finding")}</p><p class="err" role="status"></p>`);
+    const box = this.dialog.querySelector(".box");
+    const answer = await this.do("grids");
+    if (!box.isConnected || !this.dialog.open) return;
+    if (!answer) {
+      box.querySelector("p").textContent = "";
+      return;
+    }
+    const old = this.data.settings.deal;
+    const chosen = answer.found || (old && old.supplier) || "";
+    this.open(`${this.head(`🇩🇰 ${this.t("findDeal")}`)}<form>
+      <label>${this.t("gridFirm")}<select name="supplier" required>${this.options([["", say(this.lang, "choose")], ...answer.grids.map((g) => [g.id, g.name])], chosen)}</select></label>
+      <small id="place">${this.t(answer.found ? "foundHome" : "notFound")}</small>
+      <details ${answer.found ? "" : "open"}><summary>${this.t("byAddress")}</summary>
+        <label>${this.t("address")}<input id="address" type="search" maxlength="120" autocomplete="street-address"></label>
+        <div class="acts"><button class="btn" type="button" data-act="find-address">${this.t("searchIt")}</button></div><div id="hits"></div><small>${this.t("addressHint")}</small></details>
+      <label>${this.t("firm")}<select name="company" required></select></label>
+      <label id="product">${this.t("product")}<select name="product"></select></label>
+      <div id="own">${this.field("own", old && old.own ? old.own : "", 'inputmode="decimal"')}<small>${this.t("ownHint")}</small></div>
+      <div id="extra">${this.field("extra", (old && old.extra) || "", 'inputmode="decimal"')}</div>
+      <div class="best" id="sum"></div>
+      <p class="err" role="alert"></p><div class="acts"><button class="btn go">${this.t("save")}</button><button class="btn" type="button" data-act="close">${this.t("cancel")}</button></div>
+      <p>${this.t("credit")} <a href="https://stromligning.dk" target="_blank" rel="noopener">Strømligning</a></p></form>`);
+    const form = this.dialog.querySelector("form");
+    const f = form.elements;
+    let firms = [];
+    let area = "";
+    const product = () => {
+      const firm = firms.find((c) => c.name === f.company.value);
+      return firm && firm.products.find((p) => p.id === f.product.value);
+    };
+    const show = () => {
+      const p = product();
+      const other = f.company.value === "-";
+      const part = (id, on) => (this.dialog.querySelector(id).hidden = !on);
+      part("#product", !other && f.company.value);
+      part("#own", !!(p && p.ask));
+      part("#extra", other);
+      part("#sum", !!p);
+      f.own.required = !!(p && p.ask);
+      if (p) this.dialog.querySelector("#sum").textContent = [p.fixed ? say(this.lang, "fixedPrice") : say(this.lang, "surcharge", { ore: this.num(p.surcharge * 100) }), say(this.lang, "monthly", { cost: this.money(p.monthly) })].join(" · ");
+    };
+    const products = (id) => {
+      const firm = firms.find((c) => c.name === f.company.value);
+      f.product.innerHTML = this.options((firm ? firm.products : []).map((p) => [p.id, p.fixed ? p.name : `${p.name} (+${this.num(p.surcharge * 100)} øre)`]), id || "");
+      show();
+    };
+    const load = async () => {
+      const grid = answer.grids.find((g) => g.id === f.supplier.value);
+      if (!grid || grid.area === area) return show();
+      area = grid.area;
+      const keep = [f.company.value, f.product.value];
+      f.company.innerHTML = this.options([["", say(this.lang, "loading")]], "");
+      const found = await this.do("firms", { area: grid.area });
+      if (!form.isConnected || area !== grid.area) return undefined;
+      if (!found) area = "";
+      firms = found ? found.companies : [];
+      const mine = old && firms.find((c) => c.products.some((p) => p.id === old.product));
+      f.company.innerHTML = this.options([["", say(this.lang, "choose")], ...firms.map((c) => [c.name, c.name]), ["-", say(this.lang, "notListed")]], keep[0] || (mine ? mine.name : old && !old.product ? "-" : ""));
+      return products(keep[1] || (old && old.product));
+    };
+    this.pickGrid = (id) => {
+      f.supplier.value = id;
+      this.dialog.querySelector("#place").textContent = say(this.lang, "foundAddress");
+      load();
+    };
+    form.addEventListener("change", (e) => {
+      if (e.target.name === "supplier") load();
+      else if (e.target.name === "company") products();
+      else if (e.target.name === "product") show();
+    });
+    load();
+    this.onSave = async (data) => {
+      const p = product();
+      const grid = answer.grids.find((g) => g.id === data.get("supplier"));
+      if (!p && f.company.value !== "-") return;
+      const go = form.querySelector(".btn.go");
+      go.disabled = true;
+      this.note("fetching");
+      const deal = { supplier: grid.id, supplier_name: grid.name, product: p ? p.id : "", name: p ? `${f.company.value} - ${p.name}` : "", own: p && p.ask ? data.get("own") : null, monthly: p ? p.monthly : 0, extra: p ? 0 : data.get("extra") };
+      const saved = await this.do("deal", { deal });
+      if (saved) {
+        this.dialog.close();
+        this.toast(say(this.lang, "dealSaved"));
+      } else go.disabled = false;
+    };
+  }
+
+  async findAddress(el) {
+    const place = this.dialog.querySelector("#hits");
+    el.disabled = true;
+    this.note();
+    const found = await this.do("address", { text: this.dialog.querySelector("#address").value });
+    el.disabled = false;
+    if (!found || !place.isConnected) return;
+    // Et vejnavn uden nummer kan ikke bruges, men viser, at man er på rette vej
+    place.innerHTML = found.addresses.map((a) => (a.id ? `<button class="btn" type="button" data-act="address" data-id="${esc(a.id)}" style="display:block;width:100%;margin-top:6px;text-align:left">${esc(a.name)}</button>` : `<p class="sub">${esc(a.name)}: ${this.t("needNumber")}</p>`)).join("") || `<p class="sub">${this.t("noAddress")}</p>`;
+  }
+
+  async useAddress(id, el) {
+    el.disabled = true;
+    const found = await this.do("grids", { address: id });
+    if (!el.isConnected) return;
+    el.disabled = false;
+    if (found && found.found) {
+      this.dialog.querySelector("#hits").innerHTML = "";
+      this.pickGrid(found.found);
+    } else if (found) this.note("e_nogrid");
   }
 
   saveSettings(data) {

@@ -4,20 +4,24 @@ from __future__ import annotations
 
 import logging
 import math
+import random
 from datetime import date, datetime, timedelta
 from typing import Any
 
+import aiohttp
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_state_change_event, async_track_time_change
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
+from . import danish
 from .book import Book, BookError
 from .const import EVENT_DONE, SIGNAL, STARTED, STORAGE_KEY, STORAGE_VERSION
-from .prices import Prices, read
+from .prices import QUARTER, Prices, read
 
 _LOGGER = logging.getLogger(__name__)
 NORDPOOL = "nordpool:"  # Home Assistants egen Nord Pool har ingen liste i sensoren
@@ -53,14 +57,18 @@ type WattMateEntry = ConfigEntry[WattMate]
 
 
 class WattMate:
-    def __init__(self, hass: HomeAssistant, entry: WattMateEntry) -> None:
+    def __init__(self, hass: HomeAssistant, entry: WattMateEntry, version: str = "") -> None:
+        self.agent = f"WattMate/{version} (+https://github.com/Sipper2901/WattMate)"
         self.hass = hass
         self.entry = entry
         self.book = Book()
         self.prices = Prices()
         self.store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, STORAGE_KEY)
         self._raw: dict[datetime, float] = {}  # priser, som de kom, uden moms og tarif
-        self._source: tuple[str, str] | None = None
+        self._source: tuple[Any, ...] | None = None
+        self._parts: dict[datetime, dict[str, float]] = {}  # hvad prisen består af
+        self._again: datetime | None = None  # næste gang, der hentes fra Strømligning
+        self._firms: dict[str, tuple[datetime, list[dict[str, Any]]]] = {}
         self._fetched: dict[date, datetime] = {}  # dage hentet fra Nord Pool
         self.seen: Book | None = None  # en backup, der er set, men ikke valgt endnu
         self._watched: set[str] = set()
@@ -75,7 +83,8 @@ class WattMate:
         self.entry.async_on_unload(
             self.hass.bus.async_listen("mobile_app_notification_action", self._pressed)
         )
-        await self.fetch()
+        # Nettet må ikke forsinke Home Assistants start
+        self.entry.async_create_background_task(self.hass, self.fetch(), "wattmate prices")
 
     @property
     def now(self) -> datetime:
@@ -86,7 +95,20 @@ class WattMate:
         return dt_util.get_default_time_zone()
 
     def public(self) -> dict[str, Any]:
-        return self.book.public(self.prices, self.now, self.zone)
+        data = self.book.public(self.prices, self.now, self.zone)
+        if self.book.settings["price"] == danish.SOURCE:
+            for row in data["hours"]:
+                row["parts"] = self._hour_parts(datetime.fromisoformat(row["start"]))
+        return data
+
+    def _hour_parts(self, start: datetime) -> dict[str, float] | None:
+        """Timens pris delt op. Eget tillæg hører til elselskabet."""
+        rows = [p for i in range(4) if (p := self._parts.get(start + QUARTER * i))]
+        if not rows:
+            return None
+        out = {k: sum(r[k] for r in rows) / len(rows) for k in danish.PARTS}
+        out["supplier"] += (self.book.settings["deal"] or {}).get("extra", 0)
+        return {k: round(v, 4) for k, v in out.items()}
 
     def say(self, key: str, **values: Any) -> str:
         danish = (self.hass.config.language or "en").startswith("da")
@@ -139,8 +161,13 @@ class WattMate:
         """Læs de valgte sensorer. Gårsdagens priser huskes, så en nat kan regnes færdig."""
         settings = self.book.settings
         source = (settings["price"], settings["tomorrow"])
-        if source != self._source:
-            self._source, self._raw, self._fetched = source, {}, {}
+        key = (*source, repr(settings["deal"]))
+        if key != self._source:
+            self._source, self._raw, self._fetched = key, {}, {}
+            self._parts, self._again = {}, None
+        if source[0] == danish.SOURCE:
+            self._use()
+            return
         first = self.hass.states.get(source[0]) if source[0] else None
         unit = first.attributes.get("unit_of_measurement") if first else None
         for entity in source:
@@ -152,12 +179,16 @@ class WattMate:
     def _use(self) -> None:
         old = self.now - KEEP
         self._raw = {k: v for k, v in self._raw.items() if k >= old}
+        self._parts = {k: v for k, v in self._parts.items() if k >= old}
         full = self.book.full_price
         self.prices = Prices({k: full(v, k, self.zone) for k, v in self._raw.items()})
 
     async def fetch(self) -> None:
-        """Hent dagens og morgendagens priser fra Home Assistants egen Nord Pool."""
+        """Hent dagens og morgendagens priser, når de ikke kommer fra en sensor."""
         source = self.book.settings["price"]
+        if source == danish.SOURCE:
+            await self._fetch_deal()
+            return
         if not source.startswith(NORDPOOL):
             return
         _, entry_id, area = source.split(":", 2)
@@ -189,6 +220,120 @@ class WattMate:
             self._use()
             self.tell()
 
+    # --- dansk elaftale --------------------------------------------------------------------
+
+    async def _get(self, url: str, **params: Any) -> Any:
+        """Hent JSON. Adressen kommer aldrig i loggen."""
+        try:
+            async with async_get_clientsession(self.hass).get(
+                url,
+                params=params,
+                headers={"User-Agent": self.agent},
+                timeout=aiohttp.ClientTimeout(total=40),
+            ) as answer:
+                if answer.status == 429:
+                    raise BookError("busy")
+                if answer.status != 200:
+                    raise BookError("net")
+                return await answer.json(content_type=None)
+        except (aiohttp.ClientError, TimeoutError, ValueError) as err:
+            if isinstance(err, BookError):
+                raise
+            raise BookError("net") from err
+
+    async def _deal_prices(self, deal: dict[str, Any]) -> Any:
+        """Priserne fra midnat og så langt frem, som de kendes."""
+        midnight = self.now.astimezone(self.zone).replace(hour=0, minute=0, second=0, microsecond=0)
+        start = f"{dt_util.as_utc(midnight):%Y-%m-%dT%H:%M:%S}.000Z"
+        ask = {"supplierId": deal["supplier"], "from": start, "forecast": "false"}
+        if deal["product"]:
+            ask["productId"] = deal["product"]
+            if deal["own"] is not None:
+                ask["electricityPrice"] = str(round(deal["own"] / danish.VAT, 6))
+        slots, parts = danish.prices(await self._get(f"{danish.API}/prices", **ask))
+        if not slots:
+            raise BookError("net")
+        return slots, parts
+
+    async def _fetch_deal(self) -> None:
+        deal = self.book.settings["deal"]
+        if not deal or (self._again and self.now < self._again):
+            return
+        spread = random.random()
+        self._again = self.now + timedelta(minutes=15 + 10 * spread)
+        try:
+            slots, parts = await self._deal_prices(deal)
+        except BookError as err:
+            if str(err) == "busy":
+                self._again = self.now + timedelta(hours=1 + spread)
+            _LOGGER.debug("Priserne kunne ikke hentes: %s", err)
+            return
+        if deal == self.book.settings["deal"]:  # aftalen kan være skiftet imens
+            self._got(slots, parts, spread)
+            self.tell()
+
+    def _got(self, slots: Any, parts: Any, spread: float) -> None:
+        self._raw.update(slots)
+        self._parts.update(parts)
+        end = max(slots) + QUARTER
+        self._again = danish.next_try(self.now.astimezone(self.zone), end, spread)
+        self._use()
+
+    async def grids(self, address: str | None) -> dict[str, Any]:
+        """Netselskaberne, og det, der passer til hjemmet eller til den valgte adresse."""
+        place: tuple[float, float] | None = self.hass.config.latitude, self.hass.config.longitude
+        if address:
+            if not danish.UUID.match(address):
+                raise BookError("invalid")
+            place = danish.point(await self._get(f"{danish.ADDRESS}/{address}", token=danish.TOKEN))
+        rows = danish.suppliers(await self._get(f"{danish.API}/suppliers"))
+        if not rows:
+            raise BookError("net")
+        found = ""
+        if place and danish.inside(*place):
+            try:
+                # Rundet til ca. 100 meter. Det er nok til at finde netselskabet
+                lat, lon = (round(x, 3) for x in place)
+                hits = danish.suppliers(
+                    await self._get(f"{danish.API}/suppliers/find", lat=lat, long=lon)
+                )
+            except BookError:
+                hits = []
+            found = hits[0]["id"] if hits else ""
+        return {"grids": rows, "found": found}
+
+    async def search_address(self, text: str) -> dict[str, Any]:
+        text = " ".join(text.split())[:120]
+        if len(text) < 3:
+            raise BookError("address")
+        ask = {"tekst": text, "maksimum": "10", "token": danish.TOKEN}
+        return {"addresses": danish.addresses(await self._get(f"{danish.ADDRESS}/soeg", **ask))}
+
+    async def firms(self, area: str) -> dict[str, Any]:
+        """Elselskaber og aftaler. Listen er stor, så den huskes i et døgn."""
+        if area not in ("DK1", "DK2"):
+            raise BookError("invalid")
+        kept = self._firms.get(area)
+        if kept is None or self.now - kept[0] > timedelta(days=1):
+            rows = danish.companies(await self._get(f"{danish.API}/companies", region=area))
+            if not rows:
+                raise BookError("net")
+            kept = self._firms[area] = (self.now, rows)
+        return {"companies": kept[1]}
+
+    async def use_deal(self, raw: dict[str, Any]) -> None:
+        """Hent priserne først. Går det galt, bliver intet ændret."""
+        new = Book(self.book.dump())
+        new.set_settings({"deal": raw["deal"], "price": danish.SOURCE, "tomorrow": ""})
+        if new.settings["deal"] is None:
+            raise BookError("invalid")
+        slots, parts = await self._deal_prices(new.settings["deal"])
+        for name in ("deal", "price", "tomorrow"):  # andet kan være ændret imens
+            self.book.settings[name] = new.settings[name]
+        self.read_prices()
+        self._got(slots, parts, random.random())
+        await self.changed()
+
     def sources(self) -> list[dict[str, str]]:
         """Alt i Home Assistant, der har en liste med priser."""
         found = []
@@ -200,7 +345,10 @@ class WattMate:
             for area in entry.data.get("areas") or []:
                 name = f"Nord Pool {area}"
                 found.append({"id": f"{NORDPOOL}{entry.entry_id}:{area}", "name": name})
-        return sorted(found, key=lambda r: r["name"].casefold())
+        found.sort(key=lambda r: r["name"].casefold())
+        if deal := self.book.settings["deal"]:
+            found.insert(0, {"id": danish.SOURCE, "name": deal["name"] or deal["supplier_name"]})
+        return found
 
     # --- målere ----------------------------------------------------------------------------
 
@@ -210,7 +358,7 @@ class WattMate:
         wanted |= {
             e
             for e in (self.book.settings["price"], self.book.settings["tomorrow"])
-            if e and not e.startswith(NORDPOOL)
+            if e and e != danish.SOURCE and not e.startswith(NORDPOOL)
         }
         if wanted != self._watched:
             self._unwatch()
@@ -278,8 +426,7 @@ class WattMate:
             await self.changed()
         elif running or local.minute % 15 == 0:
             self.tell()
-        if local.minute % 15 == 0:
-            await self.fetch()
+        await self.fetch()  # spørger kun, når det er tid
 
     async def _finished(self, key: str, run: dict[str, Any]) -> None:
         data = {k: run[k] for k in ("name", "start", "end", "kwh", "cost")}

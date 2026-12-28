@@ -10,6 +10,7 @@
 
 ## Features
 
+- 🇩🇰 **Finds your price in Denmark.** Choose your deal and get the price with grid tariff, taxes and VAT.
 - ⚡ **The cheapest time for each machine.** Such as washing machine, dishwasher, electric car and 3D printer.
 - 📟 **You choose what has a meter.** WattMate then sees when the machine runs and learns its real use.
 - ✏️ **Without a meter an estimate is used**, and you can change it. Tap *Started now* when you start the machine.
@@ -30,7 +31,11 @@
 
 ## The electricity price
 
-WattMate uses the prices Home Assistant already has. The list under the cog shows every sensor with hourly or quarter-hourly prices in its attributes, and Home Assistant's own **Nord Pool**.
+**In Denmark:** Tap **Find my electricity deal**. WattMate finds your grid company from your home's location in Home Assistant. If it's wrong, enter your address. Then choose your electricity company and deal. The price includes the fee, grid tariff, Energinet's tariffs, electricity tax and VAT, and you can see what each hour is made of. Subscriptions are not part of the price per kWh.
+
+Prices and deals come from [Strømligning](https://stromligning.dk) (CC BY-NC 4.0). Compare with your bill, as a deal can have special terms.
+
+**With a sensor:** WattMate can also use the prices Home Assistant already has. The list under the cog shows every sensor with hourly or quarter-hourly prices in its attributes, and Home Assistant's own **Nord Pool**.
 
 If your sensor only has the raw price, enter VAT, fee and grid tariff under *VAT, supplier fee and grid tariff*. The tariff can differ over the day and between summer and winter. If the sensor includes everything, leave the fields empty.
 
@@ -57,4 +62,4 @@ The event `wattmate_run_done` is sent when a machine with a meter is done. There
 - Tomorrow's prices normally arrive around 1 pm CET. A better time may appear once they are in. A plan you have made stays as it is.
 - If Home Assistant is off at the planned time, the machine isn't started late. You get a message instead.
 - Only administrators can change machines and settings. Everyone can plan.
-- Everything stays in your home. WattMate uses no cloud and no account.
+- Machines, consumption and history stay in your home, and you need no account. If you choose a Danish deal, your home's location (rounded to about 100 metres) is sent once to Strømligning to find the grid company, and after that only the grid company and deal when prices are fetched. An address is sent to the Danish address service and isn't saved.

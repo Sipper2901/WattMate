@@ -43,7 +43,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     # Versionen står i stien, så browseren henter alle filer igen efter en opdatering
     url = f"{STATIC_URL}/{version}"
     await hass.http.async_register_static_paths([StaticPathConfig(url, str(FRONTEND), True)])
-    hass.data[DOMAIN] = {"url": f"{url}/wattmate.js"}
+    hass.data[DOMAIN] = {"url": f"{url}/wattmate.js", "version": str(version)}
     for command in (ws_subscribe, ws_do):
         websocket_api.async_register_command(hass, command)
     hass.http.register_view(BackupView())
@@ -52,7 +52,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: WattMateEntry) -> bool:
-    mate = entry.runtime_data = WattMate(hass, entry)
+    mate = entry.runtime_data = WattMate(hass, entry, hass.data[DOMAIN]["version"])
     await mate.load()
     url = hass.data[DOMAIN]["url"]
     await panel_custom.async_register_panel(
@@ -158,6 +158,22 @@ async def _import(mate: WattMate, data: dict[str, Any]) -> None:
     await mate.use_import(data["how"] == "replace")
 
 
+async def _grids(mate: WattMate, data: dict[str, Any]) -> Any:
+    return await mate.grids(data.get("address"))
+
+
+async def _address(mate: WattMate, data: dict[str, Any]) -> Any:
+    return await mate.search_address(str(data["text"]))
+
+
+async def _firms(mate: WattMate, data: dict[str, Any]) -> Any:
+    return await mate.firms(data["area"])
+
+
+async def _deal(mate: WattMate, data: dict[str, Any]) -> None:
+    await mate.use_deal(data)
+
+
 async def _sources(mate: WattMate, data: dict[str, Any]) -> Any:
     return {"sources": mate.sources()}
 
@@ -175,10 +191,23 @@ ACTIONS: dict[str, Action] = {
     "remove_run": _remove_run,
     "settings": _settings,
     "import": _import,
+    "grids": _grids,
+    "address": _address,
+    "firms": _firms,
+    "deal": _deal,
     "sources": _sources,
     "test": _test,
 }
-ADMIN = ("machine", "remove_machine", "settings", "import")  # her vælges det, der kan tændes
+ADMIN = (
+    "machine",
+    "remove_machine",
+    "settings",
+    "import",
+    "grids",
+    "address",
+    "firms",
+    "deal",
+)  # her vælges det, der kan tændes
 
 
 @websocket_api.websocket_command(

@@ -10,6 +10,7 @@ from copy import deepcopy
 from datetime import UTC, datetime, timedelta, tzinfo
 from typing import Any
 
+from . import danish
 from .prices import QUARTER, Prices, within
 
 MAX_MACHINES, MAX_RUNS = 100, 200
@@ -30,7 +31,7 @@ KINDS: dict[str, tuple[float, float, int]] = {
 }
 STARTERS = ("switch", "input_boolean", "script", "button", "input_button")
 SETTINGS: dict[str, Any] = {
-    "price": "", "tomorrow": "", "vat": 0.0, "extra": 0.0, "tariffs": [],
+    "price": "", "tomorrow": "", "vat": 0.0, "extra": 0.0, "tariffs": [], "deal": None,
     "phones": [], "morning": None,
 }  # fmt: skip
 LATE = timedelta(minutes=30)  # er en plan mere forsinket, starter den ikke af sig selv
@@ -110,6 +111,24 @@ def _run(raw: Mapping[str, Any]) -> dict[str, Any]:
     return row
 
 
+def _deal(raw: Any) -> dict[str, Any] | None:
+    """Ens elaftale: netselskab, og aftalen hos elselskabet."""
+    if not raw:
+        return None
+    supplier, product = str(raw["supplier"]), str(raw.get("product") or "")
+    if not danish.ROW.match(supplier) or (product and not danish.ROW.match(product)):
+        raise BookError("invalid")
+    return {
+        "supplier": supplier,
+        "supplier_name": _text(raw.get("supplier_name")),
+        "product": product,
+        "name": _text(raw.get("name"), 160),
+        "own": _number(raw.get("own"), 0, 100),  # egen fast pris pr. kWh med moms
+        "extra": _number(raw.get("extra"), -100, 100) or 0.0,  # eget tillæg, uden for listen
+        "monthly": _number(raw.get("monthly"), 0, 10_000) or 0.0,
+    }
+
+
 def _iso(when: datetime) -> str:
     return when.astimezone(UTC).isoformat()
 
@@ -177,6 +196,8 @@ class Book:
     def full_price(self, raw: float, when: datetime, zone: tzinfo) -> float:
         """Den rå pris med moms, eget tillæg og den nettarif, der gælder på tidspunktet."""
         local, settings = when.astimezone(zone), self.settings
+        if settings["price"] == danish.SOURCE:  # her er alt lagt til i forvejen
+            return raw + (settings["deal"] or {}).get("extra", 0)
         price = raw * (1 + settings["vat"] / 100) + settings["extra"]
         season = "summer" if 4 <= local.month <= 9 else "winter"
         minute = local.hour * 60 + local.minute
@@ -424,6 +445,8 @@ class Book:
             if not isinstance(rows, list) or len(rows) > 12:
                 raise BookError("invalid")
             new["tariffs"] = [_tariff(row) for row in rows]
+        if "deal" in raw:
+            new["deal"] = _deal(raw["deal"])
         if "morning" in raw:
             hour = _number(raw["morning"], 0, 23)
             new["morning"] = None if hour is None else int(hour)

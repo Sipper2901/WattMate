@@ -8,6 +8,7 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_mock_service
+from test_danish import record
 
 from custom_components.wattmate.const import DOMAIN, EVENT_DONE
 
@@ -218,3 +219,58 @@ async def test_backup_ud_og_ind(
     assert (await answer.json())["message"] == "newer"
     guest = await hass_client(hass_read_only_access_token)
     assert (await guest.get("/api/wattmate/backup")).status == 401
+
+
+async def test_dansk_elaftale(hass, entry, hass_ws_client, aioclient_mock, freezer) -> None:
+    mate, api = entry.runtime_data, "https://stromligning.dk/api"
+    hass.config.latitude, hass.config.longitude = 56.123456, 10.123456
+    grid = {"id": "n1_c", "name": "N1 C", "priceArea": "DK1"}
+    product = {"id": "v_a", "name": "A", "productType": "variable", "consumptionSurcharge": 0.0312}
+    aioclient_mock.get(f"{api}/suppliers", json=[grid])
+    aioclient_mock.get(f"{api}/suppliers/find", json=[grid])
+    aioclient_mock.get(f"{api}/companies", json=[{"name": "Vind", "products": [product]}])
+    ws = await hass_ws_client(hass)
+    found = (await ask(ws, "grids"))["result"]
+    assert found["found"] == "n1_c" and found["grids"][0]["area"] == "DK1"
+    assert dict(aioclient_mock.mock_calls[-1][1].query) == {"lat": "56.123", "long": "10.123"}
+    assert (await ask(ws, "firms", {"area": "DK1"}))["result"]["companies"][0]["name"] == "Vind"
+    assert (await ask(ws, "firms", {"area": "SE"}))["error"]["code"] == "invalid"
+    assert (await ask(ws, "address", {"text": "a"}))["error"]["code"] == "address"
+
+    deal = {"supplier": "n1_c", "supplier_name": "N1 C", "product": "v_a", "name": "Vind - A"}
+    aioclient_mock.get(f"{api}/prices", status=500)
+    assert (await ask(ws, "deal", {"deal": deal}))["error"]["code"] == "net"
+    assert mate.book.settings["price"] == "" and mate.book.settings["deal"] is None
+
+    def answer(days):
+        start = dt_util.start_of_local_day()
+        times = [start + timedelta(minutes=15 * i) for i in range(96 * days)]
+        return {"prices": [record(dt_util.as_utc(t).isoformat()) for t in times]}
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(f"{api}/prices", json=answer(1))
+    assert (await ask(ws, "deal", {"deal": deal}))["success"]
+    ask_for = aioclient_mock.mock_calls[-1][1].query
+    assert ask_for["productId"] == "v_a" and ask_for["from"] == "2026-12-27T23:00:00.000Z"
+    assert mate.prices.at(mate.now) == pytest.approx(0.531695)
+    hour = mate.public()["hours"][0]
+    assert sum(hour["parts"].values()) == pytest.approx(hour["price"], abs=0.001)
+    calls = len(aioclient_mock.mock_calls)
+    await mate._minute(mate.now)
+    assert len(aioclient_mock.mock_calls) == calls  # spørger ikke, før der er noget nyt
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(f"{api}/prices", json=answer(2))
+    freezer.move_to("2026-12-28T12:30:00+00:00")
+    await mate._minute(mate.now)
+    assert mate.prices.end > mate.now + timedelta(hours=30)
+
+    # Ikke på listen: eget tillæg lægges til. En fast pris sendes uden moms
+    mate.book.set_settings({"vat": 25, "extra": 9})  # til en sensor. Det må ikke komme oven i
+    other = {"deal": {**deal, "product": "", "extra": "0,1"}}
+    assert (await ask(ws, "deal", other))["success"]
+    assert mate.prices.at(mate.now) == pytest.approx(0.631695)
+    assert mate.public()["hours"][0]["parts"]["supplier"] == pytest.approx(0.139)
+    assert (await ask(ws, "deal", {"deal": {**deal, "own": "1,25"}}))["success"]
+    assert aioclient_mock.mock_calls[-1][1].query["electricityPrice"] == "1.0"
+    assert (await ask(ws, "sources"))["result"]["sources"][0]["name"] == "Vind - A"

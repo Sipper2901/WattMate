@@ -1,0 +1,169 @@
+"""Danske elpriser med alt lagt til: netselskab, elaftale, afgifter og moms. Kender ikke HA.
+
+Priserne kommer fra Strømligning (https://stromligning.dk, CC BY-NC 4.0). Adresser slås op hos
+Adressevælgeren (Klimadatastyrelsen)."""
+
+from __future__ import annotations
+
+import math
+import re
+from collections.abc import Iterable
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from .prices import QUARTER
+
+API = "https://stromligning.dk/api"
+ADDRESS = "https://adressevaelger.dk/husnumre"
+TOKEN = "adressevaelger123"  # den fælles, åbne nøgle
+SOURCE = "stromligning"
+VAT = 1.25
+UUID = re.compile(r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$", re.IGNORECASE)
+ROW = re.compile(r"^[\w.-]{1,80}$")  # id på netselskab og elaftale
+PARTS = ("spot", "supplier", "grid", "state", "tax")
+
+
+def _dicts(rows: Any) -> Iterable[dict[str, Any]]:
+    return (r for r in rows if isinstance(r, dict)) if isinstance(rows, list) else ()
+
+
+def _amount(value: Any) -> float:
+    """Et beløb fra svaret. 0, hvis det mangler."""
+    good = isinstance(value, int | float) and not isinstance(value, bool)
+    return float(value) if good and math.isfinite(value) else 0.0
+
+
+def _name(value: Any) -> str:
+    return " ".join(str(value or "").split())[:80]
+
+
+def suppliers(data: Any) -> list[dict[str, str]]:
+    """Netselskaberne. De udgåede er sorteret fra."""
+    rows = [
+        {"id": r["id"], "name": _name(r.get("name")), "area": r["priceArea"]}
+        for r in _dicts(data)
+        if ROW.match(str(r.get("id") or "")) and r.get("priceArea") in ("DK1", "DK2")
+    ]
+    alive = [r for r in rows if "udgået" not in r["name"].casefold()]
+    return sorted(alive, key=lambda r: r["name"].casefold())
+
+
+def companies(data: Any) -> list[dict[str, Any]]:
+    """Elselskaber og deres aftaler. Beløb er i kroner med moms, som på regningen."""
+    out = []
+    for company in _dicts(data):
+        products = []
+        for p in _dicts(company.get("products")):
+            kind = p.get("productType")
+            if kind not in ("variable", "fixed") or not ROW.match(str(p.get("id") or "")):
+                continue
+            products.append(
+                {
+                    "id": p["id"],
+                    "name": _name(p.get("name")) or p["id"],
+                    "fixed": kind == "fixed",
+                    # Er prisen låst fra den dag, aftalen blev lavet, kender kun kunden den
+                    "ask": kind == "fixed" and p.get("fixedPriceKind") != "period",
+                    "surcharge": round(_amount(p.get("consumptionSurcharge")) * VAT, 4),
+                    "monthly": round(_amount(p.get("subscriptionMonthly")) * VAT, 2),
+                }
+            )
+        if products and (name := _name(company.get("name"))):
+            products.sort(key=lambda p: p["name"].casefold())
+            out.append({"name": name, "products": products})
+    return sorted(out, key=lambda c: c["name"].casefold())
+
+
+def prices(data: Any) -> tuple[dict[datetime, float], dict[datetime, dict[str, float]]]:
+    """({kvarter: pris med alt}, {kvarter: hvad prisen består af}). Alle beløb er med moms."""
+    slots: dict[datetime, float] = {}
+    parts: dict[datetime, dict[str, float]] = {}
+    for row in _dicts(data.get("prices") if isinstance(data, dict) else None):
+        try:
+            start = datetime.fromisoformat(row["date"])
+            price = row["price"]["total"]
+            detail = row["details"]
+            send = detail["transmission"]
+            part = {
+                "spot": _amount(detail["electricity"]["total"]),
+                "supplier": _amount(detail["surcharge"]["total"]),
+                "grid": _amount(detail["distribution"]["total"]),
+                "state": _amount(send["systemTariff"]["total"])
+                + _amount(send["netTariff"]["total"]),
+                "tax": _amount(detail["electricityTax"]["total"]),
+            }
+        except (KeyError, TypeError, ValueError):
+            continue
+        if start.tzinfo is None or isinstance(price, bool) or not isinstance(price, int | float):
+            continue
+        if not math.isfinite(price) or row.get("forecast"):
+            continue
+        start = start.astimezone(UTC)
+        for i in range(4 if row.get("resolution") == "1h" else 1):
+            slots[start + QUARTER * i] = float(price)
+            parts[start + QUARTER * i] = part
+    return slots, parts
+
+
+def addresses(data: Any) -> list[dict[str, str | None]]:
+    """Svaret på en søgning. Et vejnavn uden nummer har intet id, så der skal søges videre."""
+    out = []
+    for hit in _dicts(data.get("fund") if isinstance(data, dict) else None):
+        if name := _name(hit.get("titel")):
+            number = hit.get("type") == "husnummer" and UUID.match(str(hit.get("id") or ""))
+            out.append({"id": hit["id"] if number else None, "name": name})
+    return out[:10]
+
+
+def point(data: Any) -> tuple[float, float] | None:
+    """Husnummerets adgangspunkt (UTM zone 32) som bredde- og længdegrad."""
+    try:
+        at = data["husnummer"]["adgangspunkt"]["koordinater"]
+        lat, lon = _to_wgs84(float(at["x"]), float(at["y"]))
+    except (KeyError, TypeError, ValueError):
+        return None
+    return (lat, lon) if inside(lat, lon) else None
+
+
+def inside(lat: float, lon: float) -> bool:
+    """Ligger stedet i eller lige ved Danmark?"""
+    return 54 < lat < 58.5 and 7.5 < lon < 15.6
+
+
+def _to_wgs84(east: float, north: float) -> tuple[float, float]:
+    a, f = 6378137.0, 1 / 298.257222101
+    k0, e2 = 0.9996, f * (2 - f)
+    ep2 = e2 / (1 - e2)
+    e1 = (1 - math.sqrt(1 - e2)) / (1 + math.sqrt(1 - e2))
+    mu = north / k0 / (a * (1 - e2 / 4 - 3 * e2**2 / 64 - 5 * e2**3 / 256))
+    p = (
+        mu
+        + (3 * e1 / 2 - 27 * e1**3 / 32) * math.sin(2 * mu)
+        + (21 * e1**2 / 16 - 55 * e1**4 / 32) * math.sin(4 * mu)
+        + (151 * e1**3 / 96) * math.sin(6 * mu)
+    )
+    c, t = ep2 * math.cos(p) ** 2, math.tan(p) ** 2
+    n = a / math.sqrt(1 - e2 * math.sin(p) ** 2)
+    r = a * (1 - e2) / (1 - e2 * math.sin(p) ** 2) ** 1.5
+    d = (east - 500000) / (n * k0)
+    lat = p - (n * math.tan(p) / r) * (
+        d**2 / 2
+        - (5 + 3 * t + 10 * c - 4 * c**2 - 9 * ep2) * d**4 / 24
+        + (61 + 90 * t + 298 * c + 45 * t**2 - 252 * ep2 - 3 * c**2) * d**6 / 720
+    )
+    lon = (
+        d
+        - (1 + 2 * t + c) * d**3 / 6
+        + (5 - 2 * c + 28 * t - 3 * c**2 + 8 * ep2 + 24 * t**2) * d**5 / 120
+    ) / math.cos(p)
+    return math.degrees(lat), 9 + math.degrees(lon)
+
+
+def next_try(now: datetime, end: datetime | None, spread: float) -> datetime:
+    """Hvornår der skal hentes igen. now er lokal tid, og spread (0-1) er tilfældig, så alle, der
+    bruger appen, ikke spørger i det samme sekund."""
+    noon = now.replace(hour=13, minute=2, second=0, microsecond=0) + timedelta(minutes=25 * spread)
+    tomorrow = (now + timedelta(days=1)).replace(hour=20, minute=0, second=0, microsecond=0)
+    if end is not None and end > tomorrow:  # morgendagens priser er her
+        return noon + timedelta(days=1)
+    return noon if now < noon else now + timedelta(minutes=20 + 15 * spread)

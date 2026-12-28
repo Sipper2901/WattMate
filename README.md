@@ -10,6 +10,7 @@
 
 ## Hvad den kan
 
+- 🇩🇰 **Finder din elpris selv.** Vælg din elaftale, og få prisen med nettarif, afgifter og moms.
 - ⚡ **Billigste tid til hver maskine.** Fx vaskemaskine, opvaskemaskine, elbil og 3D-printer.
 - 📟 **Du vælger selv, hvad der har en måler.** Så ser WattMate, når maskinen kører, og lærer dens rigtige forbrug.
 - ✏️ **Uden måler bruges et skøn**, som du kan rette. Tryk *Startet nu*, når du starter maskinen.
@@ -30,7 +31,11 @@
 
 ## Elprisen
 
-WattMate bruger de priser, Home Assistant allerede har. Listen under tandhjulet viser alle sensorer med priser time for time eller kvarter for kvarter i attributterne, og Home Assistants egen **Nord Pool**.
+**I Danmark:** Tryk på **Find min elaftale**. WattMate finder dit netselskab ud fra hjemmets placering i Home Assistant. Passer det ikke, så skriv din adresse. Vælg derefter elselskab og aftale. Prisen er med tillæg, nettarif, Energinets tariffer, elafgift og moms, og du kan se, hvad hver time består af. Abonnementer er ikke med i prisen pr. kWh.
+
+Priser og aftaler kommer fra [Strømligning](https://stromligning.dk) (CC BY-NC 4.0). Sammenlign med din regning, for en aftale kan have særlige vilkår.
+
+**Med en sensor:** WattMate kan også bruge de priser, Home Assistant allerede har. Listen under tandhjulet viser alle sensorer med priser time for time eller kvarter for kvarter i attributterne, og Home Assistants egen **Nord Pool**.
 
 Har din sensor kun den rå pris, så skriv moms, tillæg og nettarif under *Moms, tillæg og nettarif*. Nettariffen kan være forskellig over dagen og mellem sommer og vinter. Har sensoren alt med, så lad felterne være tomme.
 
@@ -57,4 +62,4 @@ Hændelsen `wattmate_run_done` sendes, når en maskine med måler er færdig. De
 - Morgendagens priser kommer normalt først ved 13-tiden. Et bedre tidspunkt kan dukke op, når de er kommet. En plan, du har lavet, bliver stående.
 - Er Home Assistant slukket på det planlagte tidspunkt, starter maskinen ikke for sent. Du får en besked i stedet.
 - Kun administratorer kan ændre maskiner og indstillinger. Alle kan planlægge.
-- Alt bliver i dit hjem. WattMate bruger ingen sky og ingen konto.
+- Maskiner, forbrug og historik bliver i dit hjem, og du skal ikke have en konto. Vælger du en dansk elaftale, sendes hjemmets placering (rundet til ca. 100 meter) én gang til Strømligning for at finde netselskabet, og derefter kun netselskab og aftale, når priserne hentes. En adresse sendes til Klimadatastyrelsens adressesøgning og bliver ikke gemt.
