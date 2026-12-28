@@ -13,14 +13,23 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 from homeassistant.helpers.event import async_track_state_change_event, async_track_time_change
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from . import danish
-from .book import Book, BookError
-from .const import EVENT_DONE, SIGNAL, STARTED, STORAGE_KEY, STORAGE_VERSION
+from . import danish, mates
+from .book import Book, BookError, flat
+from .const import (
+    DOMAIN,
+    EVENT_DONE,
+    EVENT_ODD,
+    PANEL_URL,
+    SIGNAL,
+    STARTED,
+    STORAGE_KEY,
+    STORAGE_VERSION,
+)
 from .prices import QUARTER, Prices, read
 
 _LOGGER = logging.getLogger(__name__)
@@ -51,7 +60,30 @@ SAY = {
         "{low} pr. kWh. Dyrest er kl. {top} med {high}.",
         "{low} per kWh. The highest is at {top} with {high}.",
     ),
+    "odd": ("{name} bruger mere strøm end normalt", "{name} is using more power than usual"),
+    "odd_text": (
+        "De seneste tre gange har den brugt ca. {more} % mere. Det kan være kalk, et stoppet "
+        "filter eller en fejl.",
+        "The last three runs used about {more}% more. It could be limescale, a clogged filter "
+        "or a fault.",
+    ),
+    "odd_task": (
+        "Se efter fejl: bruger for meget strøm",
+        "Check for a fault: using too much power",
+    ),
+    "odd_fixmate": (" Der er lavet en opgave i FixMate.", " A task was created in FixMate."),
+    "today_plan": ("{name} starter", "{name} starts"),
+    "today_tell": ("Start {name}", "Start {name}"),
+    "today_run": ("{name} kører", "{name} is running"),
+    "today_cheap": ("Billigst strøm {start}-{end}", "Cheapest power {start}-{end}"),
+    "today_price": ("{cost} pr. kWh", "{cost} per kWh"),
 }
+
+# De samme som på skærmen. Andre maskiner får et lyn
+ICONS = {
+    "washer": "🧺", "dryer": "🌀", "dishwasher": "🍽️", "car": "🚗", "printer3d": "🖨️",
+    "oven": "🍕",
+}  # fmt: skip
 
 type WattMateEntry = ConfigEntry[WattMate]
 
@@ -83,6 +115,7 @@ class WattMate:
         self.entry.async_on_unload(
             self.hass.bus.async_listen("mobile_app_notification_action", self._pressed)
         )
+        self.entry.async_on_unload(async_dispatcher_connect(self.hass, mates.APPS, self._mates))
         # Nettet må ikke forsinke Home Assistants start
         self.entry.async_create_background_task(self.hass, self.fetch(), "wattmate prices")
 
@@ -96,6 +129,7 @@ class WattMate:
 
     def public(self) -> dict[str, Any]:
         data = self.book.public(self.prices, self.now, self.zone)
+        data["mates"] = mates.apps(self.hass, DOMAIN)
         if self.book.settings["price"] == danish.SOURCE:
             for row in data["hours"]:
                 row["parts"] = self._hour_parts(datetime.fromisoformat(row["start"]))
@@ -145,6 +179,115 @@ class WattMate:
     @callback
     def tell(self) -> None:
         async_dispatcher_send(self.hass, SIGNAL)
+        mates.news(self.hass, DOMAIN)
+
+    # --- de andre Mate-apps ----------------------------------------------------------------
+
+    @callback
+    def join(self) -> None:
+        self.entry.async_on_unload(
+            mates.join(
+                self.hass,
+                DOMAIN,
+                "WattMate",
+                f"/{PANEL_URL}",
+                today=self.for_today,
+                counts=self.counts,
+                best=self.best,
+            )
+        )
+
+    @callback
+    def _mates(self) -> None:
+        async_dispatcher_send(self.hass, SIGNAL)
+
+    def for_today(self) -> list[dict[str, Any]]:
+        now, rows = self.now, []
+        local = now.astimezone(self.zone)
+        midnight = (local + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+        for key, machine in self.book.machines.items():
+            row = {
+                "id": key,
+                "icon": ICONS.get(machine["kind"], "⚡"),
+                "url": f"/{PANEL_URL}",
+                "entities": [e for e in (machine["meter"], machine["starter"]) if e],
+                "name": machine["name"],
+            }
+            if machine["odd"]:
+                more = machine["odd"]["more"]
+                text = self.say("odd", name=machine["name"])
+                rows.append({**row, "id": f"{key}:odd", "text": text, "level": "now",
+                             "note": f"+{more} %"})  # fmt: skip
+            if machine["run"]:
+                text = self.say("today_run", name=machine["name"])
+                rows.append({**row, "text": text, "level": "running"})
+            elif plan := machine["plan"]:
+                if datetime.fromisoformat(plan["start"]) < midnight + timedelta(hours=6):
+                    say = "today_plan" if plan["auto"] else "today_tell"
+                    text = self.say(say, name=machine["name"])
+                    rows.append({**row, "text": text, "level": "today", "when": plan["start"]})
+        best, day = self.cheapest(local), self.prices.day(now, self.zone)
+        # Er dagen næsten flad, er der intet at vinde
+        if best and max(day) - min(day) >= 0.1 * abs(sum(day) / len(day)):
+            clock = [f"{best[k].astimezone(self.zone):%H:%M}" for k in ("start", "end")]
+            rows.append(
+                {
+                    "id": "cheap",
+                    "icon": "⚡",
+                    "text": self.say("today_cheap", start=clock[0], end=clock[1]),
+                    "note": self.say("today_price", cost=self.money(best["cost"])),
+                    "level": "info",
+                    "url": f"/{PANEL_URL}",
+                }
+            )
+        return rows
+
+    def cheapest(self, local: datetime) -> dict[str, Any] | None:
+        """De billigste tre timer i træk i resten af dagen."""
+        midnight = (local + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+        return self.prices.best(local, [1 / 12] * 12, self.zone, until=dt_util.as_utc(midnight))
+
+    def counts(self) -> list[dict[str, Any]]:
+        return [
+            {"id": key, "name": m["name"], "unit": unit, "value": m["total"][unit]}
+            for key, m in self.book.machines.items()
+            for unit in ("runs", "hours")
+        ]
+
+    def best(self, data: dict[str, Any]) -> dict[str, Any] | None:
+        """Billigste start til noget i en anden app. after og before er tidspunkter."""
+        hours, kwh = float(data["hours"]), float(data.get("kwh") or 1)
+        if not (0 < hours <= 96 and 0 < kwh <= 1000):
+            return None
+        after = max(self.now, data.get("after") or self.now)
+        shape = flat(hours, kwh)
+        found = self.prices.best(after, shape, self.zone, until=data.get("before"))
+        if found is None:
+            return None
+        return {**found, "now": self.prices.cost(self.now, shape)}
+
+    async def _odd(self, key: str) -> None:
+        """Maskinen bruger pludselig mere: sig det, og lav en opgave, hvis FixMate er her."""
+        if (odd := self.book.check(key, self.now)) is None:
+            return
+        machine = self.book.machines[key]
+        name, text = machine["name"], self.say("odd_text", more=odd["more"])
+        self.hass.bus.async_fire(EVENT_ODD, {"machine": key, "name": name, **odd})
+        task = await mates.call(
+            self.hass,
+            "fixmate",
+            "task",
+            {
+                "ref": f"{DOMAIN}:{key}:power",
+                "name": self.say("odd_task"),
+                "note": text,
+                "thing": name,
+                "entities": [e for e in (machine["meter"], machine["starter"]) if e],
+            },
+        )
+        if task:
+            text += self.say("odd_fixmate")
+        await self._push(self.say("odd", name=name), text, f"wattmate-odd-{key}")
 
     # --- priser ----------------------------------------------------------------------------
 
@@ -376,8 +519,8 @@ class WattMate:
     def _meter(self, entity: str) -> tuple[float | None, bool]:
         """(watt eller kWh, er det en tæller). None = måleren svarer ikke."""
         state = self.hass.states.get(entity)
-        if state is None:
-            return None, False
+        if state is None:  # lige efter en genstart. En tæller må ikke miste sin sidste stand
+            return None, True
         unit = state.attributes.get("unit_of_measurement")
         total = unit in ENERGY
         try:
@@ -412,9 +555,13 @@ class WattMate:
         for entity in {m["meter"] for m in self.book.machines.values() if m["meter"]}:
             save |= self._measure(entity)
         for key in list(self.book.machines):
+            if key not in self.book.machines:
+                continue  # fjernet, mens en besked blev sendt
             if run := self.book.finished(key, self.prices, self.now, self.zone):
                 save = True
                 await self._finished(key, run)
+                if key in self.book.machines:
+                    await self._odd(key)
         for key, auto, late in self.book.due(self.now):
             save = True
             await self._due(key, auto, late)
@@ -431,7 +578,8 @@ class WattMate:
     async def _finished(self, key: str, run: dict[str, Any]) -> None:
         data = {k: run[k] for k in ("name", "start", "end", "kwh", "cost")}
         self.hass.bus.async_fire(EVENT_DONE, {"machine": key, **data})
-        if not self.book.machines[key]["tell"]:
+        machine = self.book.machines.get(key)
+        if machine is None or not machine["tell"]:
             return
         kwh = self.number(run["kwh"])
         if run["cost"] is None:
@@ -442,7 +590,9 @@ class WattMate:
 
     async def _due(self, key: str, auto: bool, late: bool) -> None:
         """Planen er nået til. Start den, eller sig til."""
-        machine, tag = self.book.machines[key], f"wattmate-{key}"
+        if (machine := self.book.machines.get(key)) is None:
+            return
+        tag = f"wattmate-{key}"
         if late:
             title = self.say("late", name=machine["name"])
             await self._push(title, self.say("late_why"), tag)
@@ -451,7 +601,7 @@ class WattMate:
         text = self.say("cheap") if cost is None else self.say("cost", cost=self.money(cost))
         if auto:
             if await self._start(machine["starter"]):
-                if not machine["meter"]:
+                if not machine["meter"] and key in self.book.machines:
                     self.book.started(key, self.prices, self.now, self.zone)
                 await self._push(self.say("auto", name=machine["name"]), text, tag)
                 return
@@ -478,10 +628,11 @@ class WattMate:
 
     async def _morning(self, local: datetime) -> None:
         """Dagens billigste tre timer i træk fra nu af, og den dyreste time."""
-        midnight = local.replace(hour=0, minute=0) + timedelta(days=1)
-        left = {k: v for k, v in self.prices.slots.items() if self.now <= k < midnight}
+        now = local.replace(second=0, microsecond=0)
+        midnight = now.replace(hour=0, minute=0) + timedelta(days=1)
+        left = {k: v for k, v in self.prices.slots.items() if now <= k < midnight}
         day = Prices(left)
-        best = day.best(self.now, [1 / 12] * 12, self.zone)
+        best = day.best(now, [1 / 12] * 12, self.zone)
         top = max((k for k in left if k.minute == 0), key=lambda k: left[k], default=None)
         if best is None or top is None:
             return

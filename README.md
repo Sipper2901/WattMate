@@ -21,6 +21,15 @@
 - 📊 **Elprisen time for time**, og en morgenbesked med dagens billigste timer, hvis du vil.
 - 💾 **Eksport og import.** Hent alt som én fil under tandhjulet, og hent det ind igen her eller i et andet Home Assistant.
 
+## Sammen med de andre Mate-apps
+
+- ⚠️ **[FixMate](https://github.com/Sipper2901/FixMate):** Bruger en maskine mindst 30 % mere strøm end normalt, kommer der en opgave.
+- 🔁 **[FixMate](https://github.com/Sipper2901/FixMate)** kan også tælle kørsler, så du får besked om service efter fx 50 vaske.
+- 🖨️ **[PrintMate](https://github.com/Sipper2901/PrintMate)** og **[MenuMate](https://github.com/Sipper2901/MenuMate)** spørger WattMate om det billigste tidspunkt til lange prints og langtidsretter.
+- 🧊 **[RoomMate](https://github.com/Sipper2901/RoomMate)** og **[PostMate](https://github.com/Sipper2901/PostMate)** viser, hvilke maskiner der kører.
+
+Du behøver ikke de andre apps. Er en af dem ikke installeret, vises det, der hører til den, slet ikke.
+
 ## Installation
 
 1. Åbn Marketplace (tidligere HACS) i Home Assistant, tryk på de tre prikker, og vælg **Brugerdefinerede repositories**.

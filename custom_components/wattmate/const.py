@@ -8,3 +8,4 @@ STORAGE_VERSION = 1
 SIGNAL = f"{DOMAIN}_changed"
 EVENT_DONE = f"{DOMAIN}_run_done"
 STARTED = "WATTMATE_STARTED:"
+EVENT_ODD = f"{DOMAIN}_using_more"

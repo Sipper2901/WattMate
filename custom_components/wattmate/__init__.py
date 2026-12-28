@@ -70,6 +70,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: WattMateEntry) -> bool:
     entry.async_on_unload(lambda: frontend.remove_extra_js_url(hass, url))
     hass.data[DOMAIN]["mate"] = mate
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    mate.join()
     mate.tell()  # skærme, der allerede er åbne, får alt nu
     return True
 
@@ -147,6 +148,11 @@ async def _remove_run(mate: WattMate, data: dict[str, Any]) -> None:
     await mate.changed()
 
 
+async def _calm(mate: WattMate, data: dict[str, Any]) -> None:
+    mate.book.calm(data["id"], mate.now)
+    await mate.changed()
+
+
 async def _settings(mate: WattMate, data: dict[str, Any]) -> None:
     mate.book.set_settings(data["settings"])
     await mate.changed()
@@ -189,6 +195,7 @@ ACTIONS: dict[str, Action] = {
     "cancel": _cancel,
     "started": _started,
     "remove_run": _remove_run,
+    "calm": _calm,
     "settings": _settings,
     "import": _import,
     "grids": _grids,
@@ -324,8 +331,8 @@ def _register_services(hass: HomeAssistant) -> None:
         """Den billigste start for en maskine, eller for et antal timer."""
         data, found = call.data, mate()
         book, now = found.book, found.now
-        if name := data.get("machine"):
-            key = _find(book, name)
+        if "machine" in data:
+            key = _find(book, data["machine"])
             row, shape = book.best(key, found.prices, now, found.zone), book.usual(key)["shape"]
         else:
             shape = flat(data["hours"], data["kwh"])

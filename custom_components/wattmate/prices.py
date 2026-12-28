@@ -148,14 +148,16 @@ class Prices:
         zone: tzinfo,
         ready: int | None = None,
         quiet: tuple[int, int] | None = None,
+        until: datetime | None = None,
     ) -> dict[str, Any] | None:
         """Den billigste start. ready = færdig senest klokken (minutter efter midnat).
-        quiet = (fra, til) i minutter efter midnat, hvor maskinen ikke må køre."""
+        quiet = (fra, til) i minutter efter midnat, hvor maskinen ikke må køre.
+        until = et bestemt tidspunkt, den skal være færdig."""
         if self.end is None or not shape:
             return None
         length = QUARTER * len(shape)
         start = ceil(now)
-        limit = self.end
+        limit = self.end if until is None else min(self.end, until)
         if ready is not None:
             local = now.astimezone(zone)
             day = local.date()
@@ -199,7 +201,8 @@ def _clash(start: datetime, length: timedelta, quiet: tuple[int, int], zone: tzi
     while length > timedelta(0):
         local = start.astimezone(zone)
         minute = local.hour * 60 + local.minute
-        if within(minute, first, last):
+        # De stille timer kan også begynde midt i kvarteret
+        if within(minute, first, last) or (first - minute) % 1440 < 15:
             return True
         start += QUARTER
         length -= QUARTER

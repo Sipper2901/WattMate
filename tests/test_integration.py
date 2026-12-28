@@ -274,3 +274,37 @@ async def test_dansk_elaftale(hass, entry, hass_ws_client, aioclient_mock, freez
     assert (await ask(ws, "deal", {"deal": {**deal, "own": "1,25"}}))["success"]
     assert aioclient_mock.mock_calls[-1][1].query["electricityPrice"] == "1.0"
     assert (await ask(ws, "sources"))["result"]["sources"][0]["name"] == "Vind - A"
+
+
+async def test_morgenbesked_midt_i_et_minut(hass, entry, freezer) -> None:
+    """Kvarteret, der lige er begyndt, er med, og i morgen er ikke."""
+    mate = entry.runtime_data
+    start = dt_util.start_of_local_day()
+    rows = [
+        {"t": (start + timedelta(hours=h)).isoformat(), "p": 1 if h < 15 else 9 if h == 24 else 2}
+        for h in range(30)
+    ]
+    hass.states.async_set("sensor.elpris", "2", {"prices": rows, "unit_of_measurement": "kr/kWh"})
+    mate.book.set_settings({"price": "sensor.elpris", "phones": ["mobile_app_a"], "morning": 12})
+    await mate.changed()
+    sent = async_mock_service(hass, "notify", "mobile_app_a")
+    freezer.move_to("2026-12-28T11:00:07.5+00:00")
+    await mate._minute(mate.now)
+    assert "12:00-15:00" in sent[0].data["title"] and "9," not in sent[0].data["message"]
+
+
+async def test_taelleren_husker_over_en_genstart(hass, entry) -> None:
+    mate = entry.runtime_data
+    key = mate.book.save_machine({"name": "Vask", "meter": "sensor.taeller"})
+    mate.book.machines[key]["last"] = {"at": mate.now.isoformat(), "value": 100.0}
+    await mate._minute(mate.now)  # måleren er ikke kommet endnu
+    assert mate.book.machines[key]["last"]["value"] == 100.0
+
+
+async def test_tom_maskine_og_en_der_forsvinder(hass, entry) -> None:
+    mate = entry.runtime_data
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(DOMAIN, "plan", {"machine": ""}, blocking=True)
+    await mate._due("væk", False, False)
+    run = {"name": "Vask", "start": "", "end": "", "kwh": 1, "cost": None}
+    await mate._finished("væk", run)
