@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 import uuid
 from collections.abc import Mapping
 from copy import deepcopy
@@ -12,6 +13,7 @@ from typing import Any
 from .prices import QUARTER, Prices, within
 
 MAX_MACHINES, MAX_RUNS = 100, 200
+ROW_ID = re.compile(r"^[0-9a-f]{12}$")
 # slags -> (timer, kWh, minutter uden forbrug, før den er færdig). Det er typiske tal.
 KINDS: dict[str, tuple[float, float, int]] = {
     "washer": (2.5, 0.8, 10),
@@ -79,6 +81,35 @@ def _tariff(raw: Mapping[str, Any]) -> dict[str, Any]:
     return {"from": first, "to": last, "price": price, "season": season}
 
 
+def _time_text(minutes: int | None) -> str | None:
+    return None if minutes is None else f"{minutes // 60:02}:{minutes % 60:02}"
+
+
+def _run(raw: Mapping[str, Any]) -> dict[str, Any]:
+    """En kørsel fra en backup."""
+    start, end = (datetime.fromisoformat(raw[k]) for k in ("start", "end"))
+    if not (ROW_ID.match(raw["id"]) and start.tzinfo and end.tzinfo and start < end):
+        raise BookError("backup")
+    kwh = _number(raw["kwh"], 0, 1_000_000)
+    if kwh is None or raw["kind"] not in KINDS:
+        raise BookError("backup")
+    row = {
+        "id": raw["id"],
+        "machine": _text(raw["machine"]),
+        "name": _text(raw["name"]),
+        "kind": raw["kind"],
+        "start": _iso(start),
+        "end": _iso(end),
+        "kwh": kwh,
+        "cost": _number(raw["cost"], -1e6, 1e6),
+        "usual": _number(raw["usual"], -1e6, 1e6),
+        "measured": bool(raw["measured"]),
+    }
+    if row["measured"]:
+        row["shape"] = [_number(x, 0, 1000) or 0.0 for x in raw["shape"][:400]] or [kwh]
+    return row
+
+
 def _iso(when: datetime) -> str:
     return when.astimezone(UTC).isoformat()
 
@@ -101,6 +132,47 @@ class Book:
 
     def dump(self) -> dict[str, Any]:
         return {"machines": self.machines, "runs": self.runs, "settings": self.settings}
+
+    # --- backup ----------------------------------------------------------------------------
+
+    @classmethod
+    def restore(cls, data: Any) -> Book:
+        """En bog fra en fil, man selv har valgt. Alt bliver tjekket, som var det skrevet ind.
+
+        Planer kommer ikke med, for de kan være forældede, og de kan tænde noget."""
+        try:
+            raw, book = cls(data), cls()
+            for key, machine in raw.machines.items():
+                quiet = machine["quiet"] or [None, None]
+                row = {
+                    **machine,
+                    "id": "",
+                    "ready": _time_text(machine["ready"]),
+                    "quiet_from": _time_text(quiet[0]),
+                    "quiet_to": _time_text(quiet[1]),
+                }
+                if not ROW_ID.match(key):
+                    raise BookError("backup")
+                book.machines[key] = book.machines.pop(book.save_machine(row))
+            book.runs = [_run(r) for r in raw.runs[-MAX_RUNS:]]
+            tariffs = [
+                {**t, "from": _time_text(t["from"]), "to": _time_text(t["to"])}
+                for t in raw.settings["tariffs"]
+            ]
+            book.set_settings({**raw.settings, "tariffs": tariffs})
+        except (AttributeError, IndexError, KeyError, TypeError, ValueError) as err:
+            raise BookError("backup") from err
+        return book
+
+    def add_missing(self, other: Book) -> None:
+        """Tag det med fra en backup, som ikke er her i forvejen. Intet bliver ændret."""
+        machines = {k: m for k, m in other.machines.items() if k not in self.machines}
+        if len(self.machines) + len(machines) > MAX_MACHINES:
+            raise BookError("full")
+        self.machines = {**self.machines, **machines}
+        known = {r["id"] for r in self.runs}
+        runs = [*self.runs, *(r for r in other.runs if r["id"] not in known)]
+        self.runs = sorted(runs, key=lambda r: r["start"])[-MAX_RUNS:]
 
     def full_price(self, raw: float, when: datetime, zone: tzinfo) -> float:
         """Den rå pris med moms, eget tillæg og den nettarif, der gælder på tidspunktet."""

@@ -18,6 +18,7 @@
 - 🌙 **Your rules.** Choose when it must be done and when it mustn't make noise.
 - 💰 **Cost and savings** for every run. Measured and estimated are kept apart.
 - 📊 **The price hour by hour**, and a morning message with the day's cheapest hours if you like.
+- 💾 **Export and import.** Download everything as one file under the cog, and import it again here or in another Home Assistant.
 
 ## Installation
 

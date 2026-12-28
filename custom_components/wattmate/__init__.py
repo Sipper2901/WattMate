@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Awaitable, Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import voluptuous as vol
+from aiohttp import web
 from homeassistant.components import frontend, panel_custom, websocket_api
-from homeassistant.components.http import StaticPathConfig
+from homeassistant.components.http import HomeAssistantView, StaticPathConfig
+from homeassistant.components.http.const import KEY_HASS_USER
 from homeassistant.core import (
     HomeAssistant,
     ServiceCall,
@@ -17,9 +20,10 @@ from homeassistant.core import (
     SupportsResponse,
     callback,
 )
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError, Unauthorized
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.http import KEY_HASS
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
 from homeassistant.util import dt as dt_util
@@ -42,6 +46,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     hass.data[DOMAIN] = {"url": f"{url}/wattmate.js"}
     for command in (ws_subscribe, ws_do):
         websocket_api.async_register_command(hass, command)
+    hass.http.register_view(BackupView())
     _register_services(hass)
     return True
 
@@ -147,6 +152,12 @@ async def _settings(mate: WattMate, data: dict[str, Any]) -> None:
     await mate.changed()
 
 
+async def _import(mate: WattMate, data: dict[str, Any]) -> None:
+    if data["how"] not in ("add", "replace"):
+        raise BookError("invalid")
+    await mate.use_import(data["how"] == "replace")
+
+
 async def _sources(mate: WattMate, data: dict[str, Any]) -> Any:
     return {"sources": mate.sources()}
 
@@ -163,10 +174,11 @@ ACTIONS: dict[str, Action] = {
     "started": _started,
     "remove_run": _remove_run,
     "settings": _settings,
+    "import": _import,
     "sources": _sources,
     "test": _test,
 }
-ADMIN = ("machine", "remove_machine", "settings")  # her vælges det, der kan tændes
+ADMIN = ("machine", "remove_machine", "settings", "import")  # her vælges det, der kan tændes
 
 
 @websocket_api.websocket_command(
@@ -196,6 +208,63 @@ async def ws_do(
         connection.send_error(msg["id"], "failed", str(err))
     else:
         connection.send_result(msg["id"], result)
+
+
+# ---- backup ----
+
+BACKUP = 1  # udgaven af filens indhold
+MAX_BACKUP = 10 * 1024 * 1024
+
+
+class BackupView(HomeAssistantView):
+    """Hent alt som en fil, eller se, hvad der er i en."""
+
+    url = "/api/wattmate/backup"
+    name = "api:wattmate:backup"
+
+    async def get(self, request: web.Request) -> web.Response:
+        if not request[KEY_HASS_USER].is_admin:
+            raise Unauthorized
+        if (mate := _mate(request.app[KEY_HASS])) is None:
+            return self.json_message("not_loaded", 404)
+        made = dt_util.now()
+        head = {"app": "wattmate", "version": BACKUP, "made": made.isoformat()}
+        text = json.dumps({**head, "data": mate.book.dump()}, ensure_ascii=False, indent=1)
+        name = f"wattmate-{made:%Y-%m-%d}.json"
+        return web.Response(
+            text=text,
+            content_type="application/json",
+            headers={
+                "Content-Disposition": f'attachment; filename="{name}"',
+                "Cache-Control": "no-store",
+            },
+        )
+
+    async def post(self, request: web.Request) -> web.Response:
+        """Tag imod en backup, og svar med, hvad der er i den. Intet bliver ændret endnu."""
+        if not request[KEY_HASS_USER].is_admin:
+            raise Unauthorized
+        if (mate := _mate(request.app[KEY_HASS])) is None:
+            return self.json_message("not_loaded", 404)
+        raw = bytearray()
+        async for chunk in request.content.iter_chunked(65536):
+            raw += chunk
+            if len(raw) > MAX_BACKUP:
+                return self.json_message("backup", 413)
+        try:
+            head = json.loads(raw)
+            if head["app"] != "wattmate":
+                raise BookError("backup")
+            if int(head["version"]) > BACKUP:
+                raise BookError("newer")
+            made = datetime.fromisoformat(head["made"]).isoformat()
+            book = Book.restore(head["data"])
+        except BookError as err:
+            return self.json_message(str(err), 400)
+        except (KeyError, TypeError, ValueError, RecursionError):
+            return self.json_message("backup", 400)
+        mate.seen = book
+        return self.json({"made": made, "machines": len(book.machines), "runs": len(book.runs)})
 
 
 # ---- handlinger ----

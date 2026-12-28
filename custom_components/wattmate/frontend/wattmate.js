@@ -52,6 +52,8 @@ small, .sub { color: var(--secondary-text-color); font-size: .85rem; }
 .pick small { display: block; }
 .file { position: relative; display: inline-flex; align-items: center; margin-top: 10px; color: inherit; font-size: 1rem; }
 .file input { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; padding: 0; opacity: 0; cursor: pointer; }
+.file { position: relative; display: inline-flex; align-items: center; margin-top: 10px; color: inherit; font-size: 1rem; }
+.file input { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; padding: 0; opacity: 0; cursor: pointer; }
 .empty { padding: 24px 16px; text-align: center; }
 dialog { width: min(560px, 100vw); max-width: 100vw; max-height: 92vh; border: 0; border-radius: 20px; padding: 0; background: var(--card); color: inherit; }
 dialog::backdrop { background: #0008; }
@@ -380,12 +382,79 @@ class WattMatePanel extends Base {
     else if (act === "new-machine") this.machineForm({});
     else if (act === "edit-machine") this.machineForm(this.machine(id));
     else if (act === "test") this.test(el);
+    else if (act === "backup") this.backup();
+    else if (act === "export") this.download("/api/wattmate/backup");
+    else if (act === "import" && (id === "add" || this.armed(el))) this.useBackup(id, el);
     else if (act === "add-tariff") el.closest("form").querySelector("#tariffs").insertAdjacentHTML("beforeend", this.tariff({}));
     else if (act === "drop-tariff") el.closest(".tariff").remove();
     else if (["remove_machine", "remove_run"].includes(act) && this.armed(el)) {
       this.do(act, { id }).then((ok) => ok && this.dialog.open && this.dialog.close());
     }
     return true;
+  }
+
+  note(key) {
+    const place = this.dialog.querySelector(".err");
+    if (place) place.textContent = key ? say(this.lang, key) : "";
+  }
+
+  /** Et link med underskrift, der kun virker kort, så filen kan hentes uden at logge ind igen. */
+  async download(path) {
+    try {
+      const signed = await this._hass.callWS({ type: "auth/sign_path", path, expires: 60 });
+      const link = document.createElement("a");
+      link.href = this._hass.hassUrl ? this._hass.hassUrl(signed.path) : signed.path;
+      link.download = "";
+      link.rel = "noopener";
+      document.body.append(link);
+      link.click();
+      link.remove();
+    } catch (err) {
+      this.toast(this.problem(err));
+    }
+  }
+
+  // --- backup ---
+
+  backup() {
+    this.open(`${this.head(`💾 ${this.t("backup")}`)}<p>${this.t("backupHint")}</p>
+      <div class="acts"><button class="btn go" data-act="export">⬇️ ${this.t("export")}</button><label class="btn file" style="margin:0">⬆️ ${this.t("import")}<input type="file" accept=".json,application/json"></label></div>
+      <p class="err" role="status"></p>`);
+    this.dialog.querySelector("input[type=file]").addEventListener("change", async (e) => {
+      const input = e.target;
+      const box = input.closest(".box");
+      input.disabled = true;
+      this.note("loading");
+      let answer = null;
+      let found = {};
+      try {
+        answer = await this._hass.fetchWithAuth("/api/wattmate/backup", { method: "POST", body: input.files[0] });
+        found = await answer.json().catch(() => ({}));
+      } catch {
+        // siges herunder
+      }
+      if (!box.isConnected) return;
+      input.disabled = false;
+      input.value = "";
+      if (!answer || !answer.ok) return this.note(TEXT[`e_${found.message}`] ? `e_${found.message}` : "e_failed");
+      return this.chooseBackup(found);
+    });
+  }
+
+  chooseBackup(found) {
+    const day = this.time(found.made);
+    this.open(`${this.head(`💾 ${this.t("backup")}`)}<div class="best"><b>${this.t("backupFrom", { day })}</b><br>${this.t("backupHas", { machines: found.machines, runs: found.runs })}</div>
+      <p>${this.t("backupNow", { machines: this.data.machines.length })}</p>
+      <div class="acts"><button class="btn go" data-act="import" data-id="add">${this.t("importAdd")}</button><button class="btn bad" data-act="import" data-id="replace">${this.t("importReplace")}</button></div>
+      <small>${this.t("importHint")}</small><p class="err" role="status"></p>`);
+  }
+
+  async useBackup(how, el) {
+    el.disabled = true;
+    if (await this.do("import", { how })) {
+      this.dialog.close();
+      this.toast(say(this.lang, "imported"));
+    } else el.disabled = false;
   }
 
   options(rows, chosen) {
@@ -478,7 +547,8 @@ class WattMatePanel extends Base {
         <h3>${this.t("tariffs")}</h3><div id="tariffs">${s.tariffs.map((t) => this.tariff(t)).join("")}</div><button class="btn" type="button" data-act="add-tariff" style="margin-top:8px">＋ ${this.t("addTariff")}</button></details>
       <h3>${this.t("phones")}</h3>${phones.map((p) => `<label class="check"><input type="checkbox" name="phone" value="${esc(p)}" ${s.phones.includes(p) ? "checked" : ""}>${esc(p.replace("mobile_app_", "").replaceAll("_", " "))}</label>`).join("") || `<p class="sub">${this.t("noPhones")}</p>`}
       <label>${this.t("morning")}<select name="morning">${this.options([["", say(this.lang, "never")], ...hours], s.morning === null ? "" : String(s.morning))}</select></label>
-      <p class="err" role="alert"></p><div class="acts"><button class="btn go">${this.t("save")}</button><button class="btn" type="button" data-act="test">${this.t("test")}</button></div></form>`);
+      <p class="err" role="alert"></p><div class="acts"><button class="btn go">${this.t("save")}</button><button class="btn" type="button" data-act="test">${this.t("test")}</button></div></form>
+      <h3>${this.t("backup")}</h3><button class="btn" data-act="backup">💾 ${this.t("backupOpen")}</button>`);
     this.onSave = async (data) => {
       if (await this.saveSettings(data)) this.dialog.close();
     };

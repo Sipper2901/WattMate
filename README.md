@@ -18,6 +18,7 @@
 - 🌙 **Dine regler.** Vælg, hvornår den skal være færdig, og hvornår den ikke må larme.
 - 💰 **Pris og besparelse** for hver kørsel. Målt og skønnet står hver for sig.
 - 📊 **Elprisen time for time**, og en morgenbesked med dagens billigste timer, hvis du vil.
+- 💾 **Eksport og import.** Hent alt som én fil under tandhjulet, og hent det ind igen her eller i et andet Home Assistant.
 
 ## Installation
 

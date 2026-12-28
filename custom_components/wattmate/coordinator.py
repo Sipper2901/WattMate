@@ -15,7 +15,7 @@ from homeassistant.helpers.event import async_track_state_change_event, async_tr
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from .book import Book
+from .book import Book, BookError
 from .const import EVENT_DONE, SIGNAL, STARTED, STORAGE_KEY, STORAGE_VERSION
 from .prices import Prices, read
 
@@ -62,6 +62,7 @@ class WattMate:
         self._raw: dict[datetime, float] = {}  # priser, som de kom, uden moms og tarif
         self._source: tuple[str, str] | None = None
         self._fetched: dict[date, datetime] = {}  # dage hentet fra Nord Pool
+        self.seen: Book | None = None  # en backup, der er set, men ikke valgt endnu
         self._watched: set[str] = set()
         self._stop_watch: CALLBACK_TYPE | None = None
 
@@ -99,6 +100,17 @@ class WattMate:
     def money(self, value: float) -> str:
         currency = self.hass.config.currency
         return f"{self.number(value)} {'kr.' if currency == 'DKK' else currency}"
+
+    async def use_import(self, replace: bool) -> None:
+        """Hent den backup, der lige er set."""
+        if self.seen is None:
+            raise BookError("gone")
+        if replace:
+            self.book = self.seen
+        else:
+            self.book.add_missing(self.seen)
+        self.seen = None
+        await self.changed()
 
     async def changed(self) -> None:
         """Gem, og fortæl det til skærme og enheder."""

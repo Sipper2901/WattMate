@@ -134,6 +134,48 @@ def test_moms_tillaeg_og_nettarif() -> None:
     assert len(book.settings["tariffs"]) == 2
 
 
+def test_backup_er_den_samme_bog() -> None:
+    book = Book()
+    raw = {"name": "Vask", "ready": "07:00", "quiet_from": "22:00", "quiet_to": "06:30"}
+    key = book.save_machine({**raw, "starter": "switch.x", "meter": "sensor.w"})
+    other = book.save_machine({"name": "Ovn"})
+    run(book, key, [2000] * 30 + [0] * 15)
+    book.started(other, PRICES, DAY + timedelta(hours=1), DK)
+    book.set_settings({"vat": 25, "tariffs": [{"from": "17:00", "to": "21:00", "price": 1}]})
+    data = book.dump()
+    copy = Book.restore(data)
+    for machine in data["machines"].values():
+        machine.update(last=None, plan=None)
+    assert copy.dump() == data and copy.usual(key) == book.usual(key)
+    book.plan(key, DAY, True, DAY)
+    assert Book.restore(book.dump()).machines[key]["plan"] is None  # må ikke tænde noget
+    book.remove_machine(other)
+    book.machines[key]["name"] = "Min"
+    book.add_missing(copy)
+    assert book.machines[key]["name"] == "Min" and other in book.machines and len(book.runs) == 2
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda d: d.update(machines=3),
+        lambda d: next(iter(d["machines"].values())).update(starter="lock.x"),
+        lambda d: d["machines"].update(x=next(iter(d["machines"].values()))),
+        lambda d: d["runs"][0].update(kwh="nan"),
+        lambda d: d["runs"][0].update(start="2026-01-01"),
+        lambda d: d["runs"][0].update(kind="<b>"),
+        lambda d: d["settings"].update(tariffs=[{}]),
+    ],
+)
+def test_en_forkert_backup_bliver_afvist(change) -> None:
+    book = Book()
+    book.started(book.save_machine({"name": "Vask"}), PRICES, DAY, DK)
+    data = book.dump()
+    change(data)
+    with pytest.raises(BookError, match="backup"):
+        Book.restore(data)
+
+
 def test_til_skaermen() -> None:
     book = Book()
     book.save_machine({"name": "Vask", "hours": 1, "kwh": 1})

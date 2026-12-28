@@ -191,3 +191,30 @@ async def test_morgenbesked(hass, entry) -> None:
     sent = async_mock_service(hass, "notify", "mobile_app_a")
     await mate._minute(mate.now)
     assert len(sent) == 1 and "13:00-16:00" in sent[0].data["title"]
+
+
+async def test_backup_ud_og_ind(
+    hass, entry, hass_client, hass_ws_client, hass_read_only_access_token
+) -> None:
+    mate = entry.runtime_data
+    key = mate.book.save_machine({"name": "Vask"})
+    http, ws = await hass_client(), await hass_ws_client(hass)
+    data = await (await http.get("/api/wattmate/backup")).read()
+    mate.book.remove_machine(key)
+    other = mate.book.save_machine({"name": "Ovn"})
+    assert (await ask(ws, "import", {"how": "add"}))["error"]["code"] == "gone"
+    found = await (await http.post("/api/wattmate/backup", data=data)).json()
+    assert found["machines"] == 1 and list(mate.book.machines) == [other]
+    assert (await ask(ws, "import", {"how": "add"}))["success"]
+    assert set(mate.book.machines) == {key, other}
+    await http.post("/api/wattmate/backup", data=data)
+    assert (await ask(ws, "import", {"how": "replace"}))["success"]
+    assert list(mate.book.machines) == [key]
+    for bad, code in ((b"nej", "backup"), (b"[]", "backup"), (b'{"app":"x"}', "backup")):
+        answer = await http.post("/api/wattmate/backup", data=bad)
+        assert answer.status == 400 and (await answer.json())["message"] == code
+    newer = data.replace(b'"version": 1', b'"version": 9')
+    answer = await http.post("/api/wattmate/backup", data=newer)
+    assert (await answer.json())["message"] == "newer"
+    guest = await hass_client(hass_read_only_access_token)
+    assert (await guest.get("/api/wattmate/backup")).status == 401
