@@ -32,6 +32,7 @@ KINDS: dict[str, tuple[float, float, int]] = {
 STARTERS = ("switch", "input_boolean", "script", "button", "input_button")
 APPLIANCE = "home_connect:"  # en maskine fra Home Connect, efterfulgt af enhedens id
 DEVICE = re.compile(r"^home_connect:[0-9a-zA-Z_-]{1,64}$")
+COLOR = re.compile(r"^#[0-9a-f]{6}$")
 PROGRAM = re.compile(r"^[a-z0-9_]{1,120}$")
 AHEAD = timedelta(hours=23)  # så langt frem kan maskinens egen forsinkede start altid nå
 _DISH = "dishcare_dishwasher_program_"
@@ -52,6 +53,8 @@ SETTINGS: dict[str, Any] = {
     "phones": [], "morning": None, "house": "", "voice": True,
     "solar": True, "sell": 0.0, "base": 300.0,  # egen sol, og hvad huset altid bruger i watt
     "limit": 0.0,  # så mange kW må der højst bruges på én gang
+    "cheap_to": None, "dear_from": None,  # egne grænser i kr. pr. kWh. None = efter dagen
+    "colors": [],  # egne farver til billig, mellem og dyr. Tom = appens
 }  # fmt: skip
 LATE = timedelta(minutes=30)  # er en plan mere forsinket, starter den ikke af sig selv
 GAP = timedelta(minutes=5)  # længere tid mellem to målinger af watt bliver ikke gættet
@@ -811,6 +814,16 @@ class Book:
         for name, top in (("sell", 100), ("base", 20_000), ("limit", 100)):
             if name in raw:
                 new[name] = _number(raw[name], 0, top) or 0.0
+        for name in ("cheap_to", "dear_from"):
+            if name in raw:
+                new[name] = _number(raw[name], -100, 100)
+        if None not in (new["cheap_to"], new["dear_from"]) and new["cheap_to"] >= new["dear_from"]:
+            raise BookError("limits")
+        if "colors" in raw:
+            colors = [str(c).lower() for c in raw["colors"] or []]
+            if len(colors) not in (0, 3) or not all(COLOR.match(c) for c in colors):
+                raise BookError("invalid")
+            new["colors"] = colors
         if "tariffs" in raw:
             rows = raw["tariffs"]
             if not isinstance(rows, list) or len(rows) > 12:

@@ -6,6 +6,7 @@ import asyncio
 import logging
 import math
 import random
+from bisect import bisect_right
 from datetime import date, datetime, timedelta
 from typing import Any
 
@@ -258,7 +259,13 @@ class WattMate:
         data["guess"] = "" if chosen or data["house"] else house.guess(self.hass)
         for row in data["machines"]:
             if row["starter"]:
-                row["control"] = self.control(self.book.machines[row["id"]])
+                row["control"] = control = self.control(self.book.machines[row["id"]])
+                # Tiderne til knapperne, for det program, der står på maskinen
+                program = row["program"] or control["program"] or ""
+                offer = self.offer(row["id"], program, -1, None)
+                row["quick"] = {
+                    k: offer[k] for k in ("hours", "kwh", "now", "end", "best", "parts")
+                }
         used = {m["starter"] for m in data["machines"]}
         data["found"] = [
             {**r, "control": appliance.status(self.hass, r["id"])}
@@ -703,7 +710,9 @@ class WattMate:
         self._parts = {k: v for k, v in self._parts.items() if k >= old}
         full = self.book.full_price
         slots = {k: full(v, k, self.zone) for k, v in self._raw.items()}
-        self.prices = Prices(slots, self._left_over(), self.book.settings["sell"])
+        settings = self.book.settings
+        limits = settings["cheap_to"], settings["dear_from"]
+        self.prices = Prices(slots, self._left_over(), settings["sell"], limits)
 
     async def fetch(self) -> None:
         """Hent dagens og morgendagens priser, når de ikke kommer fra en sensor."""
@@ -1133,13 +1142,15 @@ class WattMate:
         cost = self.prices.cost(self.now, usual["shape"])
         starts = self.book.starts(key, self.prices, self.now, self.zone, program, ready)
         length = timedelta(minutes=15 * len(usual["shape"]))
+        # Hver halve time det næste døgn, så man selv kan vælge
+        times = [
+            {"start": s.isoformat(), "end": (s + length).isoformat(), "cost": c}
+            for s, c in starts
+            if s.minute % 30 == 0 and s < self.now + AHEAD
+        ]
         return {
-            # Hver halve time det næste døgn, så man selv kan vælge
-            "times": [
-                {"start": s.isoformat(), "end": (s + length).isoformat(), "cost": c}
-                for s, c in starts
-                if s.minute % 30 == 0 and s < self.now + AHEAD
-            ],
+            "times": times,
+            "parts": self._parts_of_day(times, best and best["start"]),
             "hours": usual["hours"],
             "kwh": usual["kwh"],
             "now": cost,
@@ -1157,6 +1168,26 @@ class WattMate:
                 "cost": best["cost"],
             },
         }
+
+    def _parts_of_day(
+        self, times: list[dict[str, Any]], best: datetime | None
+    ) -> list[dict[str, Any]]:
+        """Den billigste start hver nat, morgen, formiddag, eftermiddag og aften.
+
+        Tidsrummet med den allerbilligste er ikke med, for den står for sig selv."""
+
+        def place(when: datetime) -> tuple[date, int]:
+            local = when.astimezone(self.zone)
+            return local.date(), bisect_right((6, 10, 12, 18), local.hour)
+
+        found: dict[tuple[date, int], dict[str, Any]] = {}
+        for row in times:
+            key = place(datetime.fromisoformat(row["start"]))
+            if key not in found or row["cost"] < found[key]["cost"] - 1e-9:
+                found[key] = {**row, "part": key[1]}
+        if best:
+            found.pop(place(best), None)
+        return list(found.values())
 
     async def begin(
         self, key: str, program: str = "", start: datetime | None = None

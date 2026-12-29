@@ -20,14 +20,15 @@
 - ✏️ **Uden måler bruges et skøn**, som du kan rette. Tryk *Startet nu*, når du starter maskinen.
 - 🔔 **Besked på telefonen**, når det er tid, og når en maskine med måler er færdig.
 - ▶️ **Start den selv**, hvis Home Assistant kan tænde maskinen, og kun når du har planlagt det.
-- 🍽️ **Opvaskemaskinen på ét tryk.** Vælg program, og start den nu, når det er billigst, eller på et bestemt tidspunkt, og sæt, hvornår den senest skal være færdig. Du ser prisen for det billigste tidspunkt nat, morgen, eftermiddag og aften, og for hver halve time det næste døgn. Bosch, Siemens og andre med Home Connect findes af sig selv.
+- 🍽️ **Opvaskemaskinen på ét tryk.** Tryk *Tilføj den*, så er den sat op. Bagefter er der knapper som *Start kl. 01.00* med prisen på, og den billigste står øverst. Under *Andet tidspunkt* vælger du selv, og sætter, hvornår den senest skal være færdig. Du ser prisen for det billigste tidspunkt nat, morgen, eftermiddag og aften, og for hver halve time det næste døgn. Bosch, Siemens og andre med Home Connect findes af sig selv.
 - 🔌 **Andre mærker** virker også: vælg den kontakt, knap eller det script, der starter maskinen, og evt. listen med programmer.
 - 🪄 **Helt af sig selv.** Slå automatik til, så bliver den planlagt til den billigste tid, når den er fyldt og klar.
 - 🧺 **Vaskemaskinen**, du selv starter: se, hvornår det er billigst, hvor lang udskudt start du skal vælge, og få besked, når det er nu.
+- 🚦 **Dine egne farver og grænser for elprisen.** Vælg en farve til billig, normal og dyr, og hvad strømmen må koste, før den er det. Tryk på *Farver og grænser* under priserne.
 - 🎨 **Priskort i flere udgaver** med dine egne farver.
 - 🌙 **Dine regler.** Vælg, hvornår den skal være færdig, og hvornår den ikke må larme.
 - 💰 **Pris og besparelse** for hver kørsel. Målt og skønnet står hver for sig.
-- 📊 **Elprisen time for time**, og en morgenbesked med dagens billigste timer, hvis du vil.
+- 📊 **Elprisen time for time** for i dag og i morgen med billigste og dyreste time. Morgendagens priser hentes af sig selv, så snart de er der. Du kan også få en morgenbesked med dagens billigste timer, hvis du vil.
 - 💾 **Eksport og import.** Hent alt som én fil under tandhjulet, og hent det ind igen her eller i et andet Home Assistant.
 - 🎨 **Dit eget udseende.** Tryk på paletten øverst, og vælg farve, stil og lys eller mørk. Det følger dig på alle skærme.
 

@@ -20,14 +20,15 @@
 - ✏️ **Without a meter an estimate is used**, and you can change it. Tap *Started now* when you start the machine.
 - 🔔 **A message on your phone** when it's time, and when a machine with a meter is done.
 - ▶️ **Start it automatically** if Home Assistant can turn the machine on, and only when you have planned it.
-- 🍽️ **The dishwasher in one tap.** Choose a programme and start it now, when it is cheapest or at a set time, and say when it must be done. You see the price of the cheapest time at night, in the morning, afternoon and evening, and for every half hour of the next day. Bosch, Siemens and others with Home Connect are found by themselves.
+- 🍽️ **The dishwasher in one tap.** Tap *Add it* and it's set up. You then get buttons such as *Start at 01:00* with the price on them, the cheapest on top. Under *Another time* you choose yourself, and say when it must be done. You see the price of the cheapest time at night, in the morning, afternoon and evening, and for every half hour of the next day. Bosch, Siemens and others with Home Connect are found by themselves.
 - 🔌 **Other brands** work too: choose the switch, button or script that starts the machine, and the list of programmes if there is one.
 - 🪄 **All by itself.** Turn on automatic, and it is planned for the cheapest time when it is loaded and ready.
 - 🧺 **The washing machine** you start yourself: see when it is cheapest, which delay to set, and get a message when it is time.
+- 🚦 **Your own colours and limits for the price.** Choose a colour for cheap, normal and expensive, and what power may cost before it is. Tap *Colours and limits* below the prices.
 - 🎨 **Several styles for the price card**, with your own colours.
 - 🌙 **Your rules.** Choose when it must be done and when it mustn't make noise.
 - 💰 **Cost and savings** for every run. Measured and estimated are kept apart.
-- 📊 **The price hour by hour**, and a morning message with the day's cheapest hours if you like.
+- 📊 **The price hour by hour** for today and tomorrow, with the cheapest and most expensive hour. Tomorrow's prices are fetched by themselves as soon as they are out. You can also get a morning message with the day's cheapest hours if you like.
 - 💾 **Export and import.** Download everything as one file under the cog, and import it again here or in another Home Assistant.
 - 🎨 **Your own look.** Tap the palette at the top and choose colour, style and light or dark. It follows you on every screen.
 

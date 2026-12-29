@@ -268,3 +268,34 @@ def test_forkert_opsaetning() -> None:
         book.save_machine({"name": "A", "starter": "switch.a", "chooser": "light.b"})
     key = book.save_machine({"name": "A", "starter": "switch.a", "auto": True, "chooser": ""})
     assert book.machines[key]["auto"] is False
+
+
+async def test_knapper_med_tid_og_pris(hass, entry, dish, hass_ws_client) -> None:  # noqa: F811
+    mate, client = entry.runtime_data, await hass_ws_client(hass)
+    key = await add(hass, mate, client, starter=dish.starter, program="")
+    row = mate.public()["machines"][0]
+    # Uden et fast program er det maskinens eget, der gælder: Eco på 3 t 45 min
+    offer = (await ask(client, "offer", {"id": key, "program": ECO}))["result"]
+    assert row["quick"] == {k: offer[k] for k in row["quick"]} and offer["hours"] == 3.75
+    best, parts = row["quick"]["best"], row["quick"]["parts"]
+    assert parts and best["start"] not in [x["start"] for x in parts]
+    assert all(x["cost"] >= best["cost"] for x in parts)
+    assert len({x["part"] for x in parts}) == len(parts)
+    ran = await ask(client, "run", {"id": key, "program": ECO, "start": parts[0]["start"]})
+    assert ran["result"] == {"state": "delayedstart", "start": parts[0]["start"]}
+
+
+async def test_farver_og_graenser(hass, entry, hass_ws_client) -> None:  # noqa: F811
+    mate, client = entry.runtime_data, await hass_ws_client(hass)
+    prices(hass)
+    colors = ["#00aa00", "#FFCC00", "#cc0000"]
+    new = {"price": "sensor.elpris", "cheap_to": "2,5", "dear_from": "3", "colors": colors}
+    assert (await ask(client, "settings", {"settings": new}))["success"]
+    data = mate.public()
+    assert data["level"] == "cheap" and data["settings"]["colors"][1] == "#ffcc00"
+    assert Book.restore(mate.book.dump()).settings["cheap_to"] == 2.5
+    for bad, why in (({"cheap_to": 3}, "limits"), ({"colors": ["red"] * 3}, "invalid")):
+        assert (await ask(client, "settings", {"settings": bad}))["error"]["code"] == why
+    reset = {"cheap_to": "", "dear_from": "", "colors": []}
+    assert (await ask(client, "settings", {"settings": reset}))["success"]
+    assert mate.public()["level"] == "normal"

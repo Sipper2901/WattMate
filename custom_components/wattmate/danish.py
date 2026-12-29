@@ -166,4 +166,8 @@ def next_try(now: datetime, end: datetime | None, spread: float) -> datetime:
     tomorrow = (now + timedelta(days=1)).replace(hour=20, minute=0, second=0, microsecond=0)
     if end is not None and end > tomorrow:  # morgendagens priser er her
         return noon + timedelta(days=1)
-    return noon if now < noon else now + timedelta(minutes=20 + 15 * spread)
+    if now < noon:
+        return noon
+    # De plejer at komme lidt over 13, så dér spørges der oftere
+    wait = 10 + 5 * spread if now.hour < 15 else 20 + 15 * spread
+    return now + timedelta(minutes=wait)
