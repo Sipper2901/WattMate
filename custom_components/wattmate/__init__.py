@@ -152,6 +152,19 @@ async def _offer(mate: WattMate, data: dict[str, Any]) -> Any:
     return mate.offer(data["id"], program, ready, _next(mate, data.get("at")))
 
 
+async def _favourite(mate: WattMate, data: dict[str, Any]) -> None:
+    mate.book.favourite(data["id"], str(data.get("program") or ""))
+    await mate.changed()
+
+
+async def _programs(mate: WattMate, data: dict[str, Any]) -> Any:
+    return {"programs": mate.compare(data["id"])}
+
+
+async def _usage(mate: WattMate, data: dict[str, Any]) -> Any:
+    return await mate.used()
+
+
 async def _run(mate: WattMate, data: dict[str, Any]) -> Any:
     start = _next(mate, data.get("at")) or (_when(data["start"]) if data.get("start") else None)
     return await mate.begin(data["id"], str(data.get("program") or ""), start)
@@ -231,6 +244,9 @@ ACTIONS: dict[str, Action] = {
     "cancel": _cancel,
     "offer": _offer,
     "run": _run,
+    "favourite": _favourite,
+    "programs": _programs,
+    "usage": _usage,
     "stop": _stop,
     "silent": _silent,
     "started": _started,

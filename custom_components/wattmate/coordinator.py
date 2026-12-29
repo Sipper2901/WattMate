@@ -33,7 +33,9 @@ from .const import (
     STORAGE_VERSION,
 )
 from .prices import QUARTER, Prices, read
+from .sheet import LIKELY, MAKERS, clean, fetch
 from .speak import Speak
+from .usage import Usage, overview
 
 _LOGGER = logging.getLogger(__name__)
 NORDPOOL = "nordpool:"  # Home Assistants egen Nord Pool har ingen liste i sensoren
@@ -224,6 +226,8 @@ class WattMate:
         )
         self._energy = ""  # husets måler fra Home Assistants energi-overblik
         self._stop_watch: CALLBACK_TYPE | None = None
+        self.usage = Usage(hass)
+        self._sheets: dict[str, datetime] = {}  # hvornår modellens datablad må søges igen
         self._starting: set[str] = set()  # maskiner, der er ved at blive sat i gang
 
     async def load(self) -> None:
@@ -242,6 +246,7 @@ class WattMate:
         self.entry.async_create_background_task(self.hass, self.find_house(), "wattmate house")
         # Nettet må ikke forsinke Home Assistants start
         self.entry.async_create_background_task(self.hass, self.fetch(), "wattmate prices")
+        self._look_up()
 
     @property
     def now(self) -> datetime:
@@ -263,6 +268,10 @@ class WattMate:
                 # Tiderne til knapperne, for det program, der står på maskinen
                 program = row["program"] or control["program"] or ""
                 offer = self.offer(row["id"], program, -1, None)
+                row["guide"] = {
+                    p: {k: v for k, v in self.book.usual(row["id"], p).items() if k != "shape"}
+                    for p in control["programs"]
+                }
                 row["quick"] = {
                     k: offer[k] for k in ("hours", "kwh", "now", "end", "best", "parts")
                 }
@@ -384,7 +393,38 @@ class WattMate:
         self.speak.listen()
         await self.store.async_save(self.book.dump())
         self.tell()
+        self._look_up()
         await self.fetch()
+
+    @callback
+    def _look_up(self) -> None:
+        """Find databladet for de maskiner, der selv melder deres model, og som mangler det."""
+        for key, machine in self.book.machines.items():
+            if machine["kind"] not in LIKELY or not machine["starter"]:
+                continue
+            known = self.control(machine)
+            model = clean(known["model"])
+            if not model or known["maker"].casefold() not in MAKERS:
+                continue
+            if (machine["sheet"] or {}).get("model") == model:
+                continue
+            if self.now < self._sheets.get(model, self.now):
+                continue
+            self._sheets[model] = self.now + timedelta(days=1)
+            self.entry.async_create_background_task(
+                self.hass, self._sheet(key, model, machine["kind"]), "wattmate model"
+            )
+
+    async def _sheet(self, key: str, model: str, kind: str) -> None:
+        try:
+            found = await fetch(self.hass, model, kind)
+        except (aiohttp.ClientError, TimeoutError):
+            self._sheets[model] = self.now + timedelta(hours=1)
+            return
+        if found and key in self.book.machines:
+            self.book.save_sheet(key, model, found)
+            await self.store.async_save(self.book.dump())
+            self.tell()
 
     @callback
     def tell(self) -> None:
@@ -1004,6 +1044,7 @@ class WattMate:
     # --- hvert minut -----------------------------------------------------------------------
 
     async def _minute(self, moment: datetime) -> None:
+        self._look_up()
         save = False
         for entity in {m["meter"] for m in self.book.machines.values() if m["meter"]}:
             save |= self._measure(entity)
@@ -1168,6 +1209,27 @@ class WattMate:
                 "cost": best["cost"],
             },
         }
+
+    def compare(self, key: str) -> list[dict[str, Any]]:
+        """Alle programmer side om side: tid, forbrug og pris nu og på det billigste tidspunkt."""
+        rows = []
+        for program in self.control(self.book.machine(key))["programs"]:
+            usual = self.book.usual(key, program)
+            best = self.book.best(key, self.prices, self.now, self.zone, program)
+            rows.append(
+                {
+                    "program": program,
+                    **{k: usual[k] for k in ("hours", "kwh", "measured")},
+                    "now": self.prices.cost(self.now, usual["shape"]),
+                    "best": best and best["cost"],
+                }
+            )
+        return rows
+
+    async def used(self) -> dict[str, Any]:
+        """Brugt strøm for huset og enhederne."""
+        now = self.now.astimezone(self.zone)
+        return await overview(self.usage, self.book.settings, self.house, self.prices.slots, now)
 
     def _parts_of_day(
         self, times: list[dict[str, Any]], best: datetime | None

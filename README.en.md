@@ -21,6 +21,9 @@
 - 🔔 **A message on your phone** when it's time, and when a machine with a meter is done.
 - ▶️ **Start it automatically** if Home Assistant can turn the machine on, and only when you have planned it.
 - 🍽️ **The dishwasher in one tap.** Tap *Add it* and it's set up. You then get buttons such as *Start at 01:00* with the price on them, the cheapest on top. Under *Another time* you choose yourself, and say when it must be done. You see the price of the cheapest time at night, in the morning, afternoon and evening, and for every half hour of the next day. Bosch, Siemens and others with Home Connect are found by themselves.
+- ⭐ **Your favourite programme** is always used. *See all programmes* shows time, power and cost for each one.
+- 🔎 **Estimates for your own model.** Home Connect reports the model number, and WattMate finds the maker's EU datasheet by itself (Bosch, Siemens, Neff and Gaggenau). Eco is the datasheet's figure, and the other programmes are estimates based on it. For other brands you can enter the number from the energy label.
+- 🧾 **Power used in kWh and money** for the whole house and every device with a meter: today, 24 hours, 7 and 30 days, 3, 6 and 12 months. Choose what to show. What you turn off is still counted.
 - 🔌 **Other brands** work too: choose the switch, button or script that starts the machine, and the list of programmes if there is one.
 - 🪄 **All by itself.** Turn on automatic, and it is planned for the cheapest time when it is loaded and ready.
 - 🧺 **The washing machine** you start yourself: see when it is cheapest, which delay to set, and get a message when it is time.
@@ -77,6 +80,8 @@ If your sensor only has the raw price, enter VAT, fee and grid tariff under *VAT
 - A machine counts as running above 10 watts, and as done when it has used nothing for some minutes. Both can be changed.
 - After the first measured run WattMate uses the machine's own consumption, including when in the run it uses the most.
 
+- The *Usage* page uses Home Assistant's own statistics. Devices from the energy dashboard are there from the start, and you add the rest with *Add device*. The figures only go back as far as Home Assistant has measured.
+
 ## Actions
 
 | Action | What it does |
@@ -95,4 +100,4 @@ The event `wattmate_run_done` is sent when a machine with a meter is done. There
 - Tomorrow's prices normally arrive around 1 pm CET. A better time may appear once they are in. A plan you have made stays as it is.
 - If Home Assistant is off at the planned time, the machine isn't started late. You get a message instead.
 - Only administrators can change machines and settings. Everyone can plan.
-- Machines, consumption and history stay in your home, and you need no account. If you choose a Danish deal, your home's location (rounded to about 100 metres) is sent once to Strømligning to find the grid company, and after that only the grid company and deal when prices are fetched. An address is sent to the Danish address service and isn't saved.
+- Machines, consumption and history stay in your home, and you need no account. The model number of a Home Connect machine is sent to the maker's site (BSH) to fetch the datasheet. If you choose a Danish deal, your home's location (rounded to about 100 metres) is sent once to Strømligning to find the grid company, and after that only the grid company and deal when prices are fetched. An address is sent to the Danish address service and isn't saved.

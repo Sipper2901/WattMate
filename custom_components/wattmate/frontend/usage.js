@@ -1,0 +1,93 @@
+// Siden med brugt strøm: hele huset og hver enhed, i kWh og penge. Siden selv kommer med som `app`.
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const NAMES = { today: "u_today", day: "u_day", week: "u_week", month: "u_month", quarter: "u_quarter", half: "u_half", year: "u_year" };
+
+export const USAGE_CSS = `
+.used { display: grid; grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); gap: 8px; }
+.used .stat { text-align: left; font-variant-numeric: tabular-nums; }
+.used .stat b { font-size: 1.35rem; } .used .stat span, .used .stat small { display: block; }
+.eat { padding: 14px; margin-bottom: 8px; border-radius: 16px; border: 1px solid var(--line); background: var(--card); overflow-wrap: anywhere; }
+.eat table { width: 100%; margin-top: 6px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.eat td { padding: 6px 0; border-top: 1px solid var(--line); text-align: right; } .eat td:first-child { text-align: left; }
+.meter { display: grid; grid-template-columns: 22px 1fr; gap: 12px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.meter > input[type=checkbox] { width: 22px; height: 22px; margin: 0; } .meter label { margin: 0; } .meter small { display: block; overflow-wrap: anywhere; }
+`;
+
+const kwh = (app, n) => `${esc(app.num(n, n < 10 ? 2 : n < 100 ? 1 : 0))} kWh`;
+const cost = (app, row) => (row.cost === null ? "–" : esc(app.money(row.cost)));
+
+/** Er der ikke data for hele perioden, så sig, hvor langt de går tilbage. */
+const since = (app, one, row) => (row.full || !one.from ? "" : app.t("u_since", { day: app.date(one.from) }));
+
+const house = (app, { house: one, periods }) => {
+  if (!one) return `<div class="empty">${app.t("u_nohouse")}</div>`;
+  if (!one.from) return `<div class="empty">${app.t("u_nodata")}</div>`;
+  const shown = periods.house.map((key) => [key, one.periods[key]]);
+  const tiles = shown.map(([key, row]) => `<div class="stat"><small>${app.t(NAMES[key])}</small><b>${cost(app, row)}</b><span>${kwh(app, row.kwh)}</span><small>${since(app, one, row)}</small></div>`).join("");
+  // Under en halv procent uden pris er ikke værd at nævne
+  const missing = Math.max(0, ...shown.map(([, row]) => (row.missing > row.kwh * 0.005 ? row.missing : 0)));
+  return `<div class="used">${tiles}</div><p class="sub">${app.t("u_costHint")}${missing ? ` ${app.t("u_missing", { kwh: app.num(missing, 1) })}` : ""}</p>`;
+};
+
+const meter = (app, one, keys) => `<div class="eat"><b>🔌 ${esc(one.name)}</b>${one.from ? `<table>${keys.map((key) => {
+  const row = one.periods[key];
+  const from = since(app, one, row);
+  return `<tr><td>${app.t(NAMES[key])}${from ? `<br><small>${from}</small>` : ""}</td><td>${kwh(app, row.kwh)}</td><td><b>${cost(app, row)}</b></td></tr>`;
+}).join("")}</table>` : `<br><small>${app.t("u_nodata")}</small>`}</div>`;
+
+export const usageView = (app) => {
+  const data = app.usage;
+  if (!data) return `<div class="empty">${app.t(app.usageFailed ? "e_failed" : "loading")}</div>`;
+  const rows = data.meters.filter((m) => m.show);
+  const button = (key, icon, act, go = "") => (app.admin ? `<button class="btn ${go}" data-act="${act}">${icon} ${app.t(key)}</button>` : "");
+  return `${data.periods.house.length ? `<h2>${app.t("u_house")}</h2>${house(app, data)}` : ""}
+    ${data.periods.each.length ? `<h2>${app.t("u_each")}</h2>${rows.map((m) => meter(app, m, data.periods.each)).join("") || `<div class="empty">${app.t("u_none")}</div>`}` : ""}
+    <div class="acts">${button("u_add", "＋", "usage-add", "go")}${button("u_choose", "⚙️", "usage-choose")}</div>`;
+};
+
+/** Vælg, hvad der bliver vist. Alt bliver talt med, uanset om det er slået til. */
+export const usageForm = (app) => {
+  const { all, periods, meters } = app.usage;
+  const checks = (name, keys, on) => keys.map((key) => `<label class="check"><input type="checkbox" name="${name}" value="${key}" ${on.includes(key) ? "checked" : ""}>${app.t(NAMES[key])}</label>`).join("");
+  app.open(`${app.head(app.t("u_choose"))}<form><p class="sub">${app.t("u_chooseHint")}</p>
+    <div class="two"><div><h3>${app.t("u_house")}</h3>${checks("house", all.house, periods.house)}</div><div><h3>${app.t("u_each")}</h3>${checks("each", all.each, periods.each)}</div></div>
+    ${meters.length ? `<h3>${app.t("u_shown")}</h3>${meters.map((m, i) => `<div class="meter"><input type="checkbox" name="show" value="${i}" aria-label="${esc(m.name)}" ${m.show ? "checked" : ""}><label><input name="name" value="${esc(m.name)}" maxlength="80" aria-label="${app.t("name")}"><small>${esc(m.id)}</small></label></div>`).join("")}` : ""}
+    <p class="err" role="alert"></p><div class="acts"><button class="btn go">${app.t("save")}</button><button class="btn" type="button" data-act="close">${app.t("cancel")}</button></div></form>`);
+  app.onSave = (data) => {
+    const [show, names] = [data.getAll("show"), data.getAll("name")];
+    return save(app, { periods_house: data.getAll("house"), periods_each: data.getAll("each"), meters: meters.map((m, i) => ({ id: m.id, name: names[i], show: show.includes(String(i)) })) });
+  };
+};
+
+/** Tilføj enheder. Den bedste måler på hver enhed står øverst, og resten kan findes med søgning. */
+export const usageAdd = (app) => {
+  const { other, meters } = app.usage;
+  const line = (m) => `<label class="check" data-find="${esc(`${m.device} ${m.name} ${m.id}`.toLowerCase())}"><input type="checkbox" name="add" value="${esc(m.id)}"><span>${esc(m.device || m.name)}<small>${esc(m.device ? m.name : m.id)}</small></span></label>`;
+  const best = other.filter((m) => m.best);
+  const rest = other.filter((m) => !m.best);
+  app.open(`${app.head(app.t("u_add"))}<form><p class="sub">${app.t("u_addHint")}</p>
+    ${other.length ? `<label>${app.t("searchIt")}<input type="search" id="find" autocomplete="off"></label>` : `<div class="empty">${app.t("u_nomore")}</div>`}
+    ${best.length ? `<div class="pick">${best.map(line).join("")}</div>` : ""}
+    ${rest.length ? `<details ${best.length ? "" : "open"}><summary>${app.t("u_rest")}</summary><div class="pick">${rest.map(line).join("")}</div></details>` : ""}
+    <p class="err" role="alert"></p><div class="acts"><button class="btn go" ${other.length ? "" : "disabled"}>${app.t("u_addChosen")}</button><button class="btn" type="button" data-act="close">${app.t("cancel")}</button></div></form>`);
+  const find = app.dialog.querySelector("#find");
+  if (find) find.addEventListener("input", () => {
+    const words = find.value.toLowerCase().split(/\s+/).filter(Boolean);
+    for (const el of app.dialog.querySelectorAll("[data-find]")) el.hidden = !words.every((w) => el.dataset.find.includes(w));
+    const more = app.dialog.querySelector("details");
+    if (more && words.length) more.open = true;
+  });
+  app.onSave = (data) => {
+    const chosen = data.getAll("add");
+    if (!chosen.length) return app.dialog.close();
+    // Navnet er enhedens, når den har sådan et, så man slipper for "Køleskab Energi"
+    const added = other.filter((m) => chosen.includes(m.id)).map((m) => ({ id: m.id, name: m.device || m.name, show: true }));
+    return save(app, { meters: [...meters.map(({ id, name, show }) => ({ id, name, show })), ...added] });
+  };
+};
+
+const save = async (app, settings) => {
+  if (!(await app.do("settings", { settings }))) return;
+  app.dialog.close();
+  app.loadUsage();
+};

@@ -21,6 +21,9 @@
 - 🔔 **Besked på telefonen**, når det er tid, og når en maskine med måler er færdig.
 - ▶️ **Start den selv**, hvis Home Assistant kan tænde maskinen, og kun når du har planlagt det.
 - 🍽️ **Opvaskemaskinen på ét tryk.** Tryk *Tilføj den*, så er den sat op. Bagefter er der knapper som *Start kl. 01.00* med prisen på, og den billigste står øverst. Under *Andet tidspunkt* vælger du selv, og sætter, hvornår den senest skal være færdig. Du ser prisen for det billigste tidspunkt nat, morgen, eftermiddag og aften, og for hver halve time det næste døgn. Bosch, Siemens og andre med Home Connect findes af sig selv.
+- ⭐ **Dit favoritprogram** bliver altid brugt. *Se alle programmer* viser tid, strøm og pris for hvert program.
+- 🔎 **Skøn efter din egen model.** Home Connect melder modelnummeret, og WattMate finder selv producentens EU-datablad (Bosch, Siemens, Neff og Gaggenau). Eco er databladets tal, og de andre programmer er skøn ud fra det. For andre mærker kan du skrive tallet fra energimærket.
+- 🧾 **Brugt strøm i kWh og kroner** for hele huset og hver enhed med en måler: i dag, 24 timer, 7 og 30 dage, 3, 6 og 12 måneder. Vælg selv, hvad der vises. Det, du slår fra, bliver stadig talt med.
 - 🔌 **Andre mærker** virker også: vælg den kontakt, knap eller det script, der starter maskinen, og evt. listen med programmer.
 - 🪄 **Helt af sig selv.** Slå automatik til, så bliver den planlagt til den billigste tid, når den er fyldt og klar.
 - 🧺 **Vaskemaskinen**, du selv starter: se, hvornår det er billigst, hvor lang udskudt start du skal vælge, og få besked, når det er nu.
@@ -77,6 +80,8 @@ Har din sensor kun den rå pris, så skriv moms, tillæg og nettarif under *Moms
 - En maskine tæller som i gang over 10 watt og som færdig, når den ikke har brugt noget i nogle minutter. Begge dele kan ændres.
 - Efter første målte kørsel bruger WattMate maskinens eget forbrug, også hvornår i kørslen den bruger mest.
 
+- Siden *Forbrug* bruger Home Assistants egen statistik. Enhederne fra energi-overblikket er med fra start, og resten føjes til med *Tilføj enhed*. Tallene går kun så langt tilbage, som Home Assistant har målt.
+
 ## Handlinger
 
 | Handling | Hvad den gør |
@@ -95,4 +100,4 @@ Hændelsen `wattmate_run_done` sendes, når en maskine med måler er færdig. De
 - Morgendagens priser kommer normalt først ved 13-tiden. Et bedre tidspunkt kan dukke op, når de er kommet. En plan, du har lavet, bliver stående.
 - Er Home Assistant slukket på det planlagte tidspunkt, starter maskinen ikke for sent. Du får en besked i stedet.
 - Kun administratorer kan ændre maskiner og indstillinger. Alle kan planlægge.
-- Maskiner, forbrug og historik bliver i dit hjem, og du skal ikke have en konto. Vælger du en dansk elaftale, sendes hjemmets placering (rundet til ca. 100 meter) én gang til Strømligning for at finde netselskabet, og derefter kun netselskab og aftale, når priserne hentes. En adresse sendes til Klimadatastyrelsens adressesøgning og bliver ikke gemt.
+- Maskiner, forbrug og historik bliver i dit hjem, og du skal ikke have en konto. Modelnummeret på en maskine fra Home Connect sendes til producentens side (BSH) for at hente databladet. Vælger du en dansk elaftale, sendes hjemmets placering (rundet til ca. 100 meter) én gang til Strømligning for at finde netselskabet, og derefter kun netselskab og aftale, når priserne hentes. En adresse sendes til Klimadatastyrelsens adressesøgning og bliver ikke gemt.
