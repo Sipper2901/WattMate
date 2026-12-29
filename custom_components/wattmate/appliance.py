@@ -124,7 +124,10 @@ def status(hass: HomeAssistant, starter: str) -> dict[str, Any]:
 @callback
 def model(hass: HomeAssistant, starter: str) -> dict[str, str]:
     """Mærke og modelnummer, som maskinen selv melder dem."""
-    device = dr.async_get(hass).async_get(starter.removeprefix(APPLIANCE))
+    registry = dr.async_get(hass)
+    device = registry.async_get(starter.removeprefix(APPLIANCE))
+    if parent := getattr(device, "parent_device_id", None):
+        device = registry.async_get(parent)  # en del af en maskine har ikke selv et mærke
     return {
         "maker": (device and device.manufacturer) or "",
         "model": (device and device.model) or "",
