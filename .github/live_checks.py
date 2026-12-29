@@ -65,4 +65,13 @@ async def address() -> str:
     return f"fandt {found['name']}"
 
 
-CHECKS = {"Strømligning": deals, "Adressesøgningen": address}
+async def green() -> str:
+    url = "https://api.energidataservice.dk/dataset/CO2EmisProg"
+    ask = {"start": "now", "filter": '{"PriceArea":["DK1","DK2"]}', "sort": "Minutes5UTC asc"}
+    answer = await get(url, **ask, timezone="utc", limit="0")
+    rows = answer["records"]
+    print({k: v for k, v in answer.items() if k != "records"}, rows[:3], rows[-2:], flush=True)
+    return f"{len(rows)} rækker"
+
+
+CHECKS = {"Strømligning": deals, "Adressesøgningen": address, "CO2-prognosen": green}
