@@ -2,8 +2,8 @@
 import { dress, lookCss, lookOf, lookTitle, on, openLook, wear } from "./look.js";
 import { hubTitle, openHub } from "./hub.js";
 import { DESIGNS, LEVELS, PRICE_CSS, SHADES, daysView, priceView } from "./price.js";
-import { KINDS, TEXT, say } from "./text.js";
-import { USAGE_CSS, compareForm, usageAdd, usageForm, usageView } from "./usage.js";
+import { BEST, KINDS, TEXT, say } from "./text.js";
+import { USAGE_CSS, compareForm, flowsForm, usageAdd, usageForm, usageView } from "./usage.js";
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const PARTS = ["🌙", "🌅", "☕", "☀️", "🌆"]; // nat, morgen, formiddag, eftermiddag, aften
@@ -250,8 +250,14 @@ class Base extends HTMLElement {
     return (this._hass.language || "en").startsWith("da") ? 0 : 1;
   }
 
+  /** Tæller CO₂ med? Uden en prognose er det den billigste tid, der bliver valgt. */
+  get green() {
+    return this.data && typeof this.data.co2 === "number" ? this.data.settings.green : "";
+  }
+
   t(key, values) {
-    return esc(say(this.lang, key, values));
+    const best = BEST[this.green][this.lang];
+    return esc(say(this.lang, key, { best, Best: best[0].toUpperCase() + best.slice(1), ...values }));
   }
 
   /** "i dag kl. 13.15", "i morgen kl. 02.00" eller en dato */
@@ -406,6 +412,23 @@ class Base extends HTMLElement {
     return [h && `${h} ${say(this.lang, "h")}`, minutes % 60 && `${minutes % 60} min`].filter(Boolean).join(" ") || "0 min";
   }
 
+  /** Er det lige så godt at starte nu? Tæller CO₂ med, er det tiden, der afgør det. */
+  isNow(best, now) {
+    if (!best || now === null) return false;
+    return this.green ? new Date(best.start) - new Date(this.data.now) < 9e5 : now <= best.cost + 0.005;
+  }
+
+  grams(n) {
+    return n >= 1000 ? `${this.num(n / 1000, 1)} kg` : `${this.num(n, 0)} g`;
+  }
+
+  /** " · 🌿 120 g CO₂ mindre end nu" */
+  co2(best, now) {
+    if (!best || typeof best.co2 !== "number") return "";
+    const less = typeof now === "number" ? now - best.co2 : 0;
+    return ` · 🌿 ${less >= 10 ? this.t("co2Less", { n: this.grams(less) }) : this.t("co2", { n: this.grams(best.co2) })}`;
+  }
+
   /** Den bedste tid i ord. Er det lige så billigt nu, så sig det. */
   bestText(m) {
     const live = this.live(m);
@@ -413,9 +436,9 @@ class Base extends HTMLElement {
     if (m.run) return `🔄 ${this.t("running")} · ${esc(this.num(m.run.kwh))} kWh${m.run.cost === null ? "" : ` · ${esc(this.money(m.run.cost))}`}`;
     if (m.plan) return `⏰ ${this.t(m.plan.auto ? "planAuto" : "planTell", { time: this.time(m.plan.start) })}${m.planned === null ? "" : ` · ${esc(this.money(m.planned))}`}`;
     if (!m.best) return this.t("noBest");
-    if (m.now !== null && m.now <= m.best.cost + 0.005 && !m.quiet && m.ready === null) return `✅ <b>${this.t("nowBest")}</b> · ${esc(this.money(m.now))}`;
+    if (this.isNow(m.best, m.now) && !m.quiet && m.ready === null) return `✅ <b>${this.t("nowBest")}</b> · ${esc(this.money(m.now))}`;
     const save = m.now === null ? 0 : m.now - m.best.cost;
-    return `⚡ <b>${this.t("bestAt", { time: this.time(m.best.start) })}</b><br>${esc(this.money(m.best.cost))}${save >= 0.01 ? ` · ${this.t("cheaper", { cost: this.money(save) })}` : ""}${m.best.sun >= 0.05 ? ` · ☀️ ${this.t("ownSun", { n: Math.round(m.best.sun * 100) })}` : ""}${m.level === null || !m.battery ? "" : `<br><small>🔋 ${this.t("levelTo", { now: Math.round(m.level), to: m.target })}</small>`}${this.delay(m)}`;
+    return `⚡ <b>${this.t("bestAt", { time: this.time(m.best.start) })}</b><br>${esc(this.money(m.best.cost))}${save >= 0.01 ? ` · ${this.t("cheaper", { cost: this.money(save) })}` : ""}${this.co2(m.best, m.co2)}${m.best.sun >= 0.05 ? ` · ☀️ ${this.t("ownSun", { n: Math.round(m.best.sun * 100) })}` : ""}${m.level === null || !m.battery ? "" : `<br><small>🔋 ${this.t("levelTo", { now: Math.round(m.level), to: m.target })}</small>`}${this.delay(m)}`;
   }
 
   act(act, { id }, el) {
@@ -475,14 +498,14 @@ class Base extends HTMLElement {
     const { programs, state, remote } = m.control;
     const program = this.programOf(m);
     const own = this.chosen[m.id];
-    const { now, best, parts } = own ? own.quick || { now: null, best: null, parts: [] } : m.quick;
+    const { now, best, parts, co2 } = own ? own.quick || { now: null, best: null, parts: [] } : m.quick;
     const waits = this.busy.has(m.id);
     const wrong = state === null ? "e_offline" : remote === false ? "e_remote" : "";
     const off = waits || wrong || (own && !own.quick) ? "disabled" : "";
-    const bestNow = best && now !== null && now <= best.cost + 0.005;
+    const bestNow = this.isNow(best, now);
     const price = (n) => (n === null ? "" : `<small>${esc(this.money(n))}</small>`);
     const button = (start, title, sub, cls = "") => `<button class="${cls}" data-act="quick" data-id="${esc(m.id)}" data-start="${esc(start)}" ${off}><b>${title}</b>${sub}</button>`;
-    const main = bestNow ? button("", `▶️ ${this.t("startNow")}`, `<span>${this.t("nowBest")} · ${esc(this.money(now))}</span>`, "go") : best ? button(best.start, `⚡ ${this.t("startAt", { time: this.time(best.start) })}`, `<span>${this.t("cheapest")} · ${esc(this.money(best.cost))}${now !== null && now - best.cost >= 0.01 ? ` · ${this.t("cheaper", { cost: this.money(now - best.cost) })}` : ""}</span>`, "go") : "";
+    const main = bestNow ? button("", `▶️ ${this.t("startNow")}`, `<span>${this.t("nowBest")} · ${esc(this.money(now))}</span>`, "go") : best ? button(best.start, `⚡ ${this.t("startAt", { time: this.time(best.start) })}`, `<span>${this.t("theBest")} · ${esc(this.money(best.cost))}${now !== null && now - best.cost >= 0.01 ? ` · ${this.t("cheaper", { cost: this.money(now - best.cost) })}` : ""}${this.co2(best, co2)}</span>`, "go") : "";
     return `<div class="quick">${programs.length ? `<label>${this.t("program")}<select data-program="${esc(m.id)}" ${waits ? "disabled" : ""}>${programs.map((p) => `<option value="${esc(p)}" ${p === program ? "selected" : ""}>${esc(this.programLine(m, p))}</option>`).join("")}</select></label>
       <div class="acts">${program ? this.star(m, program) : ""}<button class="btn" data-act="compare" data-id="${esc(m.id)}">📊 ${this.t("compare")}</button></div>` : ""}
       ${waits || wrong ? `<div class="state ${wrong && !waits ? "no" : ""}" role="status">${this.t(waits ? "starting_now" : wrong)}</div>` : ""}
@@ -672,7 +695,7 @@ class Base extends HTMLElement {
         const el = form.querySelector(`#w_${key}`);
         if (el) el.textContent = value;
       };
-      put("best", offer.best ? line(offer.best) : say(this.lang, "noBest"));
+      put("best", offer.best ? `${line(offer.best)}${typeof offer.best.co2 === "number" ? ` · 🌿 ${this.grams(offer.best.co2)} CO₂` : ""}` : say(this.lang, "noBest"));
       put("now", `${say(this.lang, "doneAt", { time: this.time(offer.end) })}${cost(offer.now)}`);
       put("at", offer.at ? `${this.time(offer.at.start)}${cost(offer.at.cost)} · ${say(this.lang, "doneAt", { time: this.time(offer.at.end) })}` : say(this.lang, "atHint"));
     };
@@ -861,9 +884,13 @@ class WattMatePanel extends Base {
     const { machines, settings } = this.data;
     const ask = this.admin ? "" : `<p class="sub">${this.t("askAdmin")}</p>`;
     if (!settings.price) return `<div class="empty"><div class="ico">⚡</div><p>${this.t("noSource")}</p>${ask || `<div class="acts" style="justify-content:center">${this.danish ? `<button class="btn go" data-act="deal">🇩🇰 ${this.t("findDeal")}</button>` : ""}<button class="btn ${this.danish ? "" : "go"}" data-act="settings">${this.t("choosePrice")}</button></div>`}</div>`;
-    return `${priceView(this, this.look.design || "bars")}${daysView(this)}${this.dealNews()}${this.suggest()}
+    return `${priceView(this, this.look.design || "bars")}${daysView(this)}${this.leaks()}${this.dealNews()}${this.suggest()}
       ${this.data.paused ? `<div class="best">🧳 ${this.t("pausedTrip")}</div>` : ""}<h2>${this.t("machines")}</h2>${this.admin ? this.data.found.map((x) => `<div class="machine"><div class="top"><span class="ico" aria-hidden="true">${KINDS[x.kind][0]}</span><div class="t"><b>${esc(x.name)}</b><small>${this.t("foundOwn")}</small></div></div><div class="acts"><button class="btn go" data-act="add-found" data-id="${esc(x.id)}">＋ ${this.t("addThis")}</button></div></div>`).join("") : ""}${machines.map((m) => this.card(m)).join("") || (this.admin && this.data.found.length ? "" : `<div class="empty">${this.t("noMachines")}${ask}</div>`)}
       ${this.admin ? `<div class="acts"><button class="btn go" data-act="new-machine">＋ ${this.t("addMachine")}</button></div>` : ""}`;
+  }
+
+  leaks() {
+    return Object.values(this.data.leaks || {}).map((x) => `<div class="best"><b>💧 ${this.t("leak")}</b><br>${this.t("leakText", { n: this.num(x.litres, 0) })}</div>`).join("");
   }
 
   /** Er aftalen væk fra listen, eller er der nye tariffer? */
@@ -905,6 +932,7 @@ class WattMatePanel extends Base {
     } else if (act === "settings") this.settings();
     else if (act === "usage-add") usageAdd(this);
     else if (act === "usage-choose") usageForm(this);
+    else if (act === "flows") flowsForm(this);
     else if (act === "hub") openHub(this._hass);
     else if (act === "new-machine") this.machineForm({});
     else if (act === "add-found") {
@@ -1132,6 +1160,7 @@ class WattMatePanel extends Base {
         <h3>${this.t("tariffs")}</h3><div id="tariffs">${s.tariffs.map((t) => this.tariff(t)).join("")}</div><button class="btn" type="button" data-act="add-tariff" style="margin-top:8px">＋ ${this.t("addTariff")}</button></details>
       <label>${this.t("house")}<select name="house">${this.options([["", say(this.lang, "houseAuto")], ["-", say(this.lang, "houseNo")], ...meters], s.house)}</select></label><small>${this.t("houseHint")}</small>
       <label>🔌 ${this.t("limit")}<select name="limit">${this.options([["0", say(this.lang, "noLimit")], ...[...new Set([3.7, 6, 11, 17, s.limit || 6])].sort((a, b) => a - b).map((n) => [String(n), `${this.num(n)} kW`])], String(s.limit || 0))}</select></label><small>${this.t("limitHint")}</small>
+      ${this.data.grid || s.green ? `<label>🌿 ${this.t("green")}<select name="green">${this.options([["", say(this.lang, "greenNo")], ["mix", say(this.lang, "greenMix")], ["green", say(this.lang, "greenYes")]], s.green)}</select></label><small>${this.t("greenHint")}</small>` : ""}
       ${this.field("fees", s.fees ? this.plain(s.fees) : "", 'inputmode="decimal"')}<small>${this.t("feesHint")}</small>
       ${this.data.solar || !s.solar ? `<h3>☀️ ${this.t("sunTitle")}</h3><input type="hidden" name="has_sun" value="1"><label class="check"><input type="checkbox" name="solar" ${s.solar ? "checked" : ""}>${this.t("solar")}</label><div class="two">${this.field("base", this.plain(s.base, 0), 'inputmode="numeric"')}${this.field("sell", this.plain(s.sell, 4), 'inputmode="decimal"')}</div><small>${this.t("sunHint")}</small>` : ""}
       <label class="check"><input type="checkbox" name="voice" ${s.voice ? "checked" : ""}>${this.t("voice")}</label><small>${this.t("voiceHint")}</small>
@@ -1260,7 +1289,7 @@ class WattMatePanel extends Base {
   saveSettings(data) {
     const all = (name) => data.getAll(name);
     const tariffs = all("t_from").map((from, i) => ({ from, to: all("t_to")[i], price: all("t_price")[i], season: all("t_season")[i] }));
-    return this.do("settings", { settings: { price: data.get("price"), tomorrow: data.get("tomorrow"), vat: data.get("vat"), extra: data.get("extra"), tariffs, phones: all("phone"), morning: data.get("morning"), house: data.get("house"), limit: data.get("limit"), fees: data.get("fees"), voice: data.has("voice"), ...(data.has("has_sun") && { solar: data.has("solar"), base: data.get("base"), sell: data.get("sell") }) } });
+    return this.do("settings", { settings: { price: data.get("price"), tomorrow: data.get("tomorrow"), vat: data.get("vat"), extra: data.get("extra"), tariffs, phones: all("phone"), morning: data.get("morning"), house: data.get("house"), limit: data.get("limit"), fees: data.get("fees"), voice: data.has("voice"), ...(data.has("green") && { green: data.get("green") }), ...(data.has("has_sun") && { solar: data.has("solar"), base: data.get("base"), sell: data.get("sell") }) } });
   }
 
   /** Testen gemmer først, så den går til de telefoner, der er sat hak ved. */

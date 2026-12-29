@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import math
 import random
 from bisect import bisect_right
 from datetime import date, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import aiohttp
@@ -20,9 +22,10 @@ from homeassistant.helpers.event import async_track_state_change_event, async_tr
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from . import appliance, danish, house, hub, mates, post
+from . import appliance, copies, danish, house, hub, mates, post, problems
 from .book import AHEAD, APPLIANCE, Book, BookError, flat
 from .const import (
+    BACKUP,
     DOMAIN,
     EVENT_DONE,
     EVENT_ODD,
@@ -32,10 +35,10 @@ from .const import (
     STORAGE_KEY,
     STORAGE_VERSION,
 )
-from .prices import QUARTER, Prices, read
+from .prices import QUARTER, Prices, floor, read
 from .sheet import LIKELY, MAKERS, clean, fetch
 from .speak import Speak
-from .usage import Usage, overview
+from .usage import Usage, overview, running_water
 
 _LOGGER = logging.getLogger(__name__)
 NORDPOOL = "nordpool:"  # Home Assistants egen Nord Pool har ingen liste i sensoren
@@ -46,6 +49,7 @@ USUAL = 4000 / 12  # kWh om måneden i et almindeligt hus, hvis ens eget forbrug
 POWER_UP = 5  # sekunder, fra maskinen tændes, til den tager imod et program
 ANSWER, TICK = 30, 1  # så mange gange, og med så mange sekunder imellem, bliver den spurgt
 SAY = {
+    "backup": ("{machines} maskiner og {runs} kørsler", "{machines} machines and {runs} runs"),
     "start": ("Start {name} nu", "Start {name} now"),
     "auto": ("{name} er startet", "{name} has started"),
     "late": ("{name} blev ikke startet", "{name} was not started"),
@@ -79,16 +83,16 @@ SAY = {
     ),
     "tip": ("Start {name} nu", "Start {name} now"),
     "tip_text": (
-        "Det er det billigste tidspunkt i dag. Færdig ca. kl. {end}.",
-        "This is the cheapest time today. Done at about {end}.",
+        "Det er det {best}e tidspunkt i dag. Færdig ca. kl. {end}.",
+        "This is the {best} time today. Done at about {end}.",
     ),
     "tip_cost": (
-        "Det er billigst i dag: ca. {cost}. Færdig ca. kl. {end}.",
-        "It's cheapest today: about {cost}. Done at about {end}.",
+        "Det er {best} i dag: ca. {cost}. Færdig ca. kl. {end}.",
+        "It's {best} today: about {cost}. Done at about {end}.",
     ),
     "e_offline": ("Maskinen svarer ikke.", "The machine isn't answering."),
     "cost": ("Den koster ca. {cost} nu", "It costs about {cost} now"),
-    "cheap": ("Nu er det billigst", "This is the cheapest time"),
+    "cheap": ("Nu er det {best}", "This is the {best} time"),
     "started": ("Startet", "Started"),
     "done": ("{name} er færdig", "{name} is done"),
     "used": ("Den brugte {kwh} kWh", "It used {kwh} kWh"),
@@ -116,6 +120,14 @@ SAY = {
         "Der er ikke kommet priser i {hours} timer, så den billigste tid kan ikke findes.",
         "No prices have arrived for {hours} hours, so the cheapest time can't be found.",
     ),
+    "leak": ("Vandet løber hele natten", "The water runs all night"),
+    "leak_text": (
+        "{name} målte ca. {litres} liter mellem kl. 0 og 5 uden en eneste pause. Se efter et "
+        "toilet, der løber, en hane eller et utæt rør.",
+        "{name} measured about {litres} litres between midnight and 5 am without a single pause. "
+        "Look for a running toilet, a tap or a leaking pipe.",
+    ),
+    "leak_note": ("{litres} liter i nat", "{litres} litres last night"),
     "odd": ("{name} bruger mere strøm end normalt", "{name} is using more power than usual"),
     "odd_text": (
         "De seneste tre gange har den brugt ca. {more} % mere. Det kan være kalk, et stoppet "
@@ -132,6 +144,8 @@ SAY = {
     "today_tell": ("Start {name}", "Start {name}"),
     "today_run": ("{name} kører", "{name} is running"),
     "today_cheap": ("Billigst strøm {start}-{end}", "Cheapest power {start}-{end}"),
+    "today_green": ("Grønnest strøm {start}-{end}", "Greenest power {start}-{end}"),
+    "today_co2": ("{co2} g CO₂ pr. kWh", "{co2} g CO₂ per kWh"),
     "today_price": ("{cost} pr. kWh", "{cost} per kWh"),
     "full": ("{name} er ladet til {level} %", "{name} is charged to {level}%"),
     "full_text": ("Opladningen er stoppet.", "Charging has stopped."),
@@ -159,16 +173,19 @@ SAY = {
     "v_none": ("Den maskine er ikke i WattMate.", "That machine isn't in WattMate."),
     "v_runs": ("{name} kører allerede.", "{name} is already running."),
     "v_plan": ("{name} starter {when}.", "{name} starts {when}."),
-    "v_now": ("Start {name} nu. Det er billigst.", "Start {name} now. It's cheapest."),
-    "v_best": ("{name} er billigst {when}.", "{name} is cheapest {when}."),
+    "v_now": ("Start {name} nu. Det er {best}.", "Start {name} now. It's {best}."),
+    "v_best": ("{name} er {best} {when}.", "{name} is {best} {when}."),
     "v_cost": ("Det koster ca. {cost}.", "It costs about {cost}."),
     "v_starter": (
-        "Jeg kan ikke selv starte {name}. Det er billigst {when}.",
-        "I can't start {name} myself. It's cheapest {when}.",
+        "Jeg kan ikke selv starte {name}. Det er {best} {when}.",
+        "I can't start {name} myself. It's {best} {when}.",
     ),
     "at_today": ("kl. {time}", "at {time}"),
     "at_tomorrow": ("i morgen kl. {time}", "tomorrow at {time}"),
 }
+BEST = {
+    "": ("billigst", "cheapest"), "mix": ("bedst", "best"), "green": ("grønnest", "greenest"),
+}  # fmt: skip
 SENTENCES = {
     "washer": [
         "hvornår (skal|kan) (jeg|vi) (vaske [tøj]|starte vaskemaskinen)",
@@ -248,6 +265,10 @@ class WattMate:
         self.speak = Speak(
             hass, "WattMate", SENTENCES, self.spoken, lambda: self.book.settings["voice"]
         )
+        self._co2: dict[datetime, float] = {}  # gram CO₂ pr. kWh i hvert kvarter
+        self._place = ""  # det elnet, prognosen er hentet for
+        self._green: datetime | None = None  # næste gang, prognosen hentes
+        self._night: date | None = None  # den dag, der sidst er set efter vand
         self._energy = ""  # husets måler fra Home Assistants energi-overblik
         self._stop_watch: CALLBACK_TYPE | None = None
         self.usage = Usage(hass)
@@ -261,6 +282,7 @@ class WattMate:
         self.read_levels()
         self.speak.listen()
         self.entry.async_on_unload(self.speak.stop)
+        problems.Problems(self.hass, self.entry, self.problems)
         self.entry.async_on_unload(self._unwatch)
         self.entry.async_on_unload(async_track_time_change(self.hass, self._minute, second=0))
         self.entry.async_on_unload(
@@ -284,6 +306,7 @@ class WattMate:
         data = self.book.public(self.prices, self.now, self.zone)
         data["mates"] = mates.apps(self.hass, DOMAIN)
         data["house"] = self.house
+        data["grid"] = self.grid  # kun i Danmark kan den grønneste tid vælges
         chosen = self.book.settings["house"]
         data["guess"] = "" if chosen or data["house"] else house.guess(self.hass)
         for row in data["machines"]:
@@ -297,7 +320,7 @@ class WattMate:
                     for p in control["programs"]
                 }
                 row["quick"] = {
-                    k: offer[k] for k in ("hours", "kwh", "now", "end", "best", "parts")
+                    k: offer[k] for k in ("hours", "kwh", "now", "co2", "end", "best", "parts")
                 }
         used = {m["starter"] for m in data["machines"]}
         data["found"] = [
@@ -393,7 +416,8 @@ class WattMate:
 
     def say(self, key: str, **values: Any) -> str:
         danish = (self.hass.config.language or "en").startswith("da")
-        return SAY[key][0 if danish else 1].format(**values)
+        best = BEST[self.book.settings["green"] if self.prices.co2 else ""][0 if danish else 1]
+        return SAY[key][0 if danish else 1].format(**{"best": best, **values})
 
     def number(self, value: float, digits: int = 2) -> str:
         text = f"{value:.{digits}f}"
@@ -404,11 +428,56 @@ class WattMate:
         currency = self.hass.config.currency
         return f"{self.number(value, digits)} {'kr.' if currency == 'DKK' else currency}"
 
+    def problems(self) -> problems.Found:
+        """Det, der er galt lige nu, til Reparationer."""
+        settings = self.book.settings
+        out = problems.phones(self.hass, settings["phones"])
+        if settings["price"] and self.prices.at(self.now) is None:
+            out["price"] = (SILENT, {"hours": str(SILENT)})
+        if self.gone > 1 and settings["deal"]:
+            out["deal"] = (
+                0,
+                {"name": settings["deal"]["name"] or settings["deal"]["supplier_name"]},
+            )
+        if settings["green"] and floor(self.now) not in self._co2:
+            out["green"] = (problems.DAY, {})
+        for machine in self.book.machines.values():
+            for entity in self._chosen(machine):
+                out |= problems.entity(self.hass, "thing", machine["name"], entity)
+        return out
+
+    @staticmethod
+    def _chosen(machine: dict[str, Any]) -> list[str]:
+        """Enhederne, der er valgt til en maskine. En fra Home Connect er en enhed uden entity."""
+        found = [machine[k] for k in ("meter", "starter", "battery", "chooser", "trigger")]
+        return [e for e in found if e and not e.startswith(APPLIANCE)]
+
+    async def save_backup(self) -> Path:
+        """Til den samlede backup af alle Mate-apps."""
+        return await copies.save(self.hass, DOMAIN, BACKUP, self.book.dump())
+
+    async def _open_backup(self, path: Path) -> Book:
+        data = await copies.load(self.hass, path, DOMAIN, BACKUP)
+        try:
+            return Book.restore(data, self.zone)
+        except BookError as err:
+            raise copies.CopyError(str(err)) from err
+
+    async def look_backup(self, path: Path) -> str:
+        book = await self._open_backup(path)
+        return self.say("backup", machines=len(book.machines), runs=len(book.runs))
+
+    async def use_backup(self, path: Path) -> bool:
+        self.seen = await self._open_backup(path)
+        await self.use_import(True)
+        return True
+
     async def use_import(self, replace: bool) -> None:
         """Hent den backup, der lige er set."""
         if self.seen is None:
             raise BookError("gone")
         if replace:
+            self.seen.paused = self.book.paused  # rejsen er nu og ikke dengang
             self.book = self.seen
         else:
             self.book.add_missing(self.seen)
@@ -479,6 +548,9 @@ class WattMate:
                 saved=self.for_saved,
                 trip=self.trip,
                 party=self.party,
+                backup=self.save_backup,
+                look_backup=self.look_backup,
+                use_backup=self.use_backup,
             )
         )
 
@@ -511,6 +583,31 @@ class WattMate:
                     say = "today_plan" if plan["auto"] else "today_tell"
                     text = self.say(say, name=machine["name"])
                     rows.append({**row, "text": text, "level": "today", "when": plan["start"]})
+        for entity, leak in self.book.leaks.items():
+            note = self.say("leak_note", litres=leak["litres"])
+            rows.append(
+                {
+                    "id": f"{entity}:leak",
+                    "icon": "💧",
+                    "text": self.say("leak"),
+                    "note": note,
+                    "level": "now",
+                    "url": f"/{PANEL_URL}",
+                    "entities": [entity],
+                }
+            )
+        if clean := self.greenest(local):
+            clock = [f"{clean[k].astimezone(self.zone):%H:%M}" for k in ("start", "end")]
+            rows.append(
+                {
+                    "id": "green",
+                    "icon": "🌿",
+                    "text": self.say("today_green", start=clock[0], end=clock[1]),
+                    "note": self.say("today_co2", co2=round(clean["co2"])),
+                    "level": "info",
+                    "url": f"/{PANEL_URL}",
+                }
+            )
         best, day = self.cheapest(local), self.prices.day(now, self.zone)
         # Er dagen næsten flad, er der intet at vinde
         if best and max(day) - min(day) >= 0.1 * abs(sum(day) / len(day)):
@@ -701,6 +798,19 @@ class WattMate:
         midnight = (local + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
         return self.prices.best(local, [1 / 12] * 12, self.zone, until=dt_util.as_utc(midnight))
 
+    def greenest(self, local: datetime) -> dict[str, Any] | None:
+        """De tre timer med mindst CO₂ i resten af dagen, hvis det er valgt og værd at vente på."""
+        if not self.book.settings["green"]:
+            return None
+        midnight = (local + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+        shape = [1 / 12] * 12
+        green = Prices(self.prices.slots, co2=self._co2).beside({}, 0, "green")
+        best = green.best(local, shape, self.zone, until=dt_util.as_utc(midnight))
+        gram = green.grams(best["start"], shape) if best else None
+        if best is None or gram is None or not green.varies(local, self.zone):
+            return None
+        return {**best, "co2": gram}
+
     def counts(self) -> list[dict[str, Any]]:
         return [
             {"id": key, "name": m["name"], "unit": unit, "value": m["total"][unit]}
@@ -785,10 +895,13 @@ class WattMate:
         slots = {k: full(v, k, self.zone) for k, v in self._raw.items()}
         settings = self.book.settings
         limits = settings["cheap_to"], settings["dear_from"]
-        self.prices = Prices(slots, self._left_over(), settings["sell"], limits)
+        self._co2 = {k: v for k, v in self._co2.items() if k >= old}
+        co2 = self._co2 if settings["green"] else {}
+        self.prices = Prices(slots, self._left_over(), settings["sell"], limits, co2)
 
     async def fetch(self) -> None:
         """Hent dagens og morgendagens priser, når de ikke kommer fra en sensor."""
+        await self._fetch_co2()
         source = self.book.settings["price"]
         if source == danish.SOURCE:
             await self._fetch_deal()
@@ -824,6 +937,51 @@ class WattMate:
         if new:
             self._use()
             self.tell()
+
+    # --- grøn strøm ------------------------------------------------------------------------
+
+    @property
+    def grid(self) -> str:
+        """DK1 eller DK2. Tom = ikke i Danmark, og så kender vi ingen prognose."""
+        source = self.book.settings["price"]
+        if source.startswith(NORDPOOL):
+            area = source.rpartition(":")[2]
+            return area if area in ("DK1", "DK2") else ""
+        place = self.hass.config.latitude, self.hass.config.longitude
+        if self.hass.config.country not in (None, "DK") or not danish.inside(*place):
+            return ""
+        return danish.area(*place)
+
+    async def _fetch_co2(self) -> None:
+        """Energinets prognose for resten af i dag og i morgen. Kun når grøn strøm er valgt."""
+        place = self.grid if self.book.settings["green"] else ""
+        if place != self._place:
+            self._place, self._green, self._co2 = place, None, {}
+            self._use()
+        if not place or (self._green and self.now < self._green):
+            return
+        spread = random.random()
+        self._green = self.now + timedelta(minutes=15 + 10 * spread)
+        start = floor(self.now) - timedelta(hours=1)
+        ask = {
+            "start": f"{start:%Y-%m-%dT%H:%M}",
+            "timezone": "utc",
+            "filter": json.dumps({"PriceArea": [place]}),
+            "limit": "1000",
+        }
+        try:
+            found = danish.co2(await self._get(danish.GREEN, **ask), place)
+        except BookError as err:
+            if str(err) == "busy":
+                self._green = self.now + timedelta(hours=1 + spread)
+            _LOGGER.debug("CO₂-prognosen kunne ikke hentes: %s", err)
+            return
+        if not found or place != self._place:
+            return
+        self._green = self.now + timedelta(minutes=50 + 20 * spread)
+        self._co2.update(found)
+        self._use()
+        self.tell()
 
     # --- dansk elaftale --------------------------------------------------------------------
 
@@ -949,6 +1107,27 @@ class WattMate:
             costs = {"old": self.money(deal["monthly"]), "new": self.money(new["monthly"])}
             text = self.say("new_month_text", **costs)
             await self._push(self.say("new_month"), text, "wattmate-monthly")
+
+    async def _water(self, local: datetime) -> None:
+        """Løb vandet hele natten? Ses der efter kl. 6.10, når natten er gjort op."""
+        if self._night == local.date() or not 370 <= local.hour * 60 + local.minute < 12 * 60:
+            return
+        self._night = local.date()
+        try:
+            found = await running_water(self.usage, self.book.settings, local)
+        except Exception:  # statistikken må ikke kunne vælte os
+            _LOGGER.warning("Nattens vand kunne ikke læses", exc_info=True)
+            return
+        before = json.dumps(self.book.leaks)
+        for entity in list(self.book.leaks):
+            if entity not in found:  # der bliver ikke set efter den mere
+                del self.book.leaks[entity]
+        for entity, (name, litres) in found.items():
+            if litres is not None and self.book.leak(entity, litres, local.date()):
+                text = self.say("leak_text", name=name, litres=round(litres))
+                await self._push(self.say("leak"), text, f"wattmate-leak-{entity}")
+        if before != json.dumps(self.book.leaks):
+            await self.changed()
 
     async def _silent(self, local: datetime) -> None:
         """Sig det én gang, når priserne er blevet væk. Ellers venter maskinerne forgæves."""
@@ -1202,6 +1381,7 @@ class WattMate:
             await self.find_house()
         await self.fetch()  # spørger kun, når det er tid
         await self._silent(local)
+        await self._water(local)
 
     async def _tip(self, key: str, name: str, end: datetime) -> None:
         clock = f"{end.astimezone(self.zone):%H:%M}"
@@ -1302,7 +1482,7 @@ class WattMate:
         """Hvad et program koster nu, og hvornår det er billigst."""
         usual = self.book.usual(key, program)
         best = self.book.best(key, self.prices, self.now, self.zone, program, ready)
-        cost = self.prices.cost(self.now, usual["shape"])
+        cost, prices = self.prices.cost(self.now, usual["shape"]), self.prices
         starts = self.book.starts(key, self.prices, self.now, self.zone, program, ready)
         length = timedelta(minutes=15 * len(usual["shape"]))
         # Hver halve time det næste døgn, så man selv kan vælge
@@ -1313,6 +1493,7 @@ class WattMate:
         ]
         return {
             "times": times,
+            "co2": prices.grams(self.now, usual["shape"]),
             "parts": self._parts_of_day(times, best and best["start"]),
             "hours": usual["hours"],
             "kwh": usual["kwh"],
@@ -1329,6 +1510,7 @@ class WattMate:
                 "start": best["start"].isoformat(),
                 "end": best["end"].isoformat(),
                 "cost": best["cost"],
+                "co2": prices.grams(best["start"], usual["shape"]),
             },
         }
 

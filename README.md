@@ -12,6 +12,7 @@
 
 - 🇩🇰 **Finder din elpris selv.** Vælg din elaftale, og få prisen med nettarif, afgifter og moms.
 - ⚡ **Billigste tid til hver maskine.** Fx vaskemaskine, opvaskemaskine, elbil og 3D-printer.
+- 🌿 **Eller den grønneste tid.** Vælg under tandhjulet, om den bedste tid er den billigste, den, der udleder mindst CO₂, eller lidt af begge dele. Tallene er Energinets prognose for resten af i dag og i morgen, og de bliver først hentet, når du har valgt det. Kun i Danmark.
 - 📟 **Du vælger selv, hvad der har en måler.** Så ser WattMate, når maskinen kører, og lærer dens rigtige forbrug.
 - ☀️ **Din egen sol først.** Har du solceller i Home Assistants energi-overblik, regnes solstrømmen med, så maskinerne kører, når den er der.
 - 🚗 **Elbilen.** Vælg føleren med bilens batteri, så lades der kun det, der mangler, på de billigste timer. Styrer Home Assistant laderen, stopper den ved dit mål.
@@ -24,6 +25,8 @@
 - ⭐ **Dit favoritprogram** bliver altid brugt. *Se alle programmer* viser tid, strøm og pris for hvert program.
 - 🔎 **Skøn efter din egen model.** Home Connect melder modelnummeret, og WattMate finder selv producentens EU-datablad (Bosch, Siemens, Neff og Gaggenau). Eco er databladets tal, og de andre programmer er skøn ud fra det. For andre mærker kan du skrive tallet fra energimærket.
 - 🧾 **Brugt strøm i kWh og kroner** for hele huset og hver enhed med en måler: i dag, 24 timer, 7 og 30 dage, 3, 6 og 12 måneder. Vælg selv, hvad der vises. Det, du slår fra, bliver stadig talt med.
+- 💧 **Vand og varme** i de samme perioder. Vælg jeres måler af vand, fjernvarme eller gas under *Forbrug*, og skriv prisen pr. m³ eller kWh. Måler Home Assistants energi-overblik det allerede, kommer det med af sig selv.
+- 🚰 **Løber vandet hele natten?** Er der brugt vand i hver eneste time mellem kl. 0 og 5, får du besked om morgenen. Det er tit et toilet, der løber.
 - 🔌 **Andre mærker** virker også: vælg den kontakt, knap eller det script, der starter maskinen, og evt. listen med programmer.
 - 🪄 **Helt af sig selv.** Slå automatik til, så bliver den planlagt til den billigste tid, når den er fyldt og klar.
 - 🧺 **Vaskemaskinen**, du selv starter: se, hvornår det er billigst, hvor lang udskudt start du skal vælge, og få besked, når det er nu.
@@ -45,6 +48,9 @@ Tryk på ✨ øverst. Menuen er den samme i alle syv apps og viser kun det, dine
 - 💰 **Sparet.** Hvad apps'ene har sparet dig for denne måned og i år. Skøn er markeret.
 - 🔔 **Beskeder.** Ro om natten, vent til jeg er hjemme, og flere beskeder samlet til én. Røg, vand, ure og andet, der haster, kommer altid igennem.
 - 🚀 **Kom i gang.** Se, hvad appen selv har fundet i dit Home Assistant, og sæt det op med ét tryk.
+- 💾 **Backup af alle apps.** Ét tryk giver én fil med det hele fra alle dine Mate-apps, også fotos, kvitteringer og 3D-modeller. Når du henter den ind igen, ser du først, hvad der er i den, og vælger, hvilke apps den skal bruges til. Adgangskoder og nøgler er ikke med. Gem filen et sted, hvor kun du kan komme til den.
+
+Går noget galt i længere tid, fx fordi en valgt telefon ikke findes mere, elprisen ikke kommer, eller din elaftale er væk fra listen, står det under **Indstillinger → Reparationer** i Home Assistant. Det forsvinder af sig selv, når det er i orden igen.
 
 ## Sammen med de andre Mate-apps
 
@@ -68,7 +74,7 @@ Du behøver ikke de andre apps. Er en af dem ikke installeret, vises det, der h�
 
 **I Danmark:** Tryk på **Find min elaftale**. WattMate finder dit netselskab ud fra hjemmets placering i Home Assistant. Passer det ikke, så skriv din adresse. Vælg derefter elselskab og aftale. Prisen er med tillæg, nettarif, Energinets tariffer, elafgift og moms, og du kan se, hvad hver time består af. Abonnementer er ikke med i prisen pr. kWh. Priserne hentes hver dag, så nye nettariffer, afgifter og tillæg kommer med af sig selv, og WattMate skriver, når de ændrer sig, eller hvis din aftale ikke findes mere. Har du en fast pris eller skrevet tallene selv, skal du selv rette dem.
 
-Priser og aftaler kommer fra [Strømligning](https://stromligning.dk) (CC BY-NC 4.0). Sammenlign med din regning, for en aftale kan have særlige vilkår.
+Priser og aftaler kommer fra [Strømligning](https://stromligning.dk) (CC BY-NC 4.0). Sammenlign med din regning, for en aftale kan have særlige vilkår. CO₂-prognosen kommer fra [Energi Data Service](https://www.energidataservice.dk) (Energinet).
 
 **Med en sensor:** WattMate kan også bruge de priser, Home Assistant allerede har. Listen under tandhjulet viser alle sensorer med priser time for time eller kvarter for kvarter i attributterne, og Home Assistants egen **Nord Pool**.
 

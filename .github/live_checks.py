@@ -65,4 +65,22 @@ async def address() -> str:
     return f"fandt {found['name']}"
 
 
-CHECKS = {"Strømligning": deals, "Adressesøgningen": address}
+async def green() -> str:
+    now, out = datetime.now(UTC), []
+    first = danish.floor(now) - timedelta(hours=1)
+    # Begge områder på én gang, for Energinet siger nej til mange opkald fra samme sted
+    ask = {"filter": json.dumps({"PriceArea": ["DK1", "DK2"]}), "timezone": "utc", "limit": "2000"}
+    answer = await get(danish.GREEN, start=f"{first:%Y-%m-%dT%H:%M}", **ask)
+    for area in ("DK1", "DK2"):
+        found = danish.co2(answer, area)
+        assert found, f"{area}: ingen tal"
+        assert min(found) == first, f"{area}: begynder {min(found)} og ikke {first}"
+        assert danish.floor(now) in found, f"{area}: tallet lige nu mangler"
+        assert max(found) > now + timedelta(hours=3), f"{area}: slutter {max(found)}"
+        steps = {b - a for a, b in zip(list(found), list(found)[1:], strict=False)}
+        assert steps == {timedelta(minutes=15)}, f"{area}: huller {steps}"
+        out.append(f"{area}: {len(found)} kvarter, {found[danish.floor(now)]} g nu")
+    return ", ".join(out)
+
+
+CHECKS = {"Strømligning": deals, "Adressesøgningen": address, "CO2-prognosen": green}

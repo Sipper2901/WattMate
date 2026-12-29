@@ -12,9 +12,10 @@ from datetime import UTC, date, datetime, timedelta, tzinfo
 from difflib import SequenceMatcher
 from typing import Any
 
-from .prices import QUARTER
+from .prices import QUARTER, floor
 
 API = "https://stromligning.dk/api"
+GREEN = "https://api.energidataservice.dk/dataset/CO2EmisProg"  # Energinets prognose
 ADDRESS = "https://adressevaelger.dk/husnumre"
 TOKEN = "adressevaelger123"  # den fælles, åbne nøgle
 SOURCE = "stromligning"
@@ -197,6 +198,28 @@ def point(data: Any) -> tuple[float, float] | None:
 def inside(lat: float, lon: float) -> bool:
     """Ligger stedet i eller lige ved Danmark?"""
     return 54 < lat < 58.5 and 7.5 < lon < 15.6
+
+
+def area(lat: float, lon: float) -> str:
+    """Vest eller øst for Storebælt, som er to forskellige elnet. Læsø og Anholt hører til vest."""
+    return "DK2" if lon > 10.97 and lat < 56.4 else "DK1"
+
+
+def co2(data: Any, place: str) -> dict[datetime, float]:
+    """{kvarter: gram CO₂ pr. kWh}. Energinet giver et tal for hvert femte minut."""
+    found: dict[datetime, list[float]] = {}
+    for row in _dicts(data.get("records") if isinstance(data, dict) else None):
+        gram = row.get("CO2Emission")
+        if row.get("PriceArea") != place or isinstance(gram, bool):
+            continue
+        if not isinstance(gram, int | float) or not 0 <= gram < 2000:
+            continue
+        try:
+            when = datetime.fromisoformat(str(row.get("Minutes5UTC"))).replace(tzinfo=UTC)
+        except ValueError:
+            continue
+        found.setdefault(floor(when), []).append(float(gram))
+    return {k: round(sum(v) / len(v), 1) for k, v in sorted(found.items())}
 
 
 def _to_wgs84(east: float, north: float) -> tuple[float, float]:

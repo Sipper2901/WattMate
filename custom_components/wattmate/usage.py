@@ -15,14 +15,27 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
+from homeassistant.util.unit_system import METRIC_SYSTEM
 
 from .book import EACH, PERIODS
-from .const import DOMAIN
+from .const import DOMAIN, FLOWS
 
 HOUR = 3600
 GUESS_FROM = 3 * 24 * HOUR  # så længe skal der være målt, før resten af måneden bliver gættet
 ENERGY, POWER = ("Wh", "kWh", "MWh"), ("W", "kW", "MW")
-UNITS = {"energy": "kWh", "power": "kW"}
+UNITS = {"energy": "kWh", "power": "kW", "volume": "m³"}
+# Vand og varme: enheden -> (den, der bliver vist, og hvor mange af dem det er)
+SHOWN: dict[str, tuple[str, float]] = {
+    "m³": ("m³", 1), "L": ("m³", 0.001), "mL": ("m³", 1e-6), "gal": ("m³", 0.003785411784),
+    "ft³": ("m³", 0.028316846592), "CCF": ("m³", 2.8316846592), "MCF": ("m³", 28.316846592),
+    "Wh": ("kWh", 0.001), "kWh": ("kWh", 1), "MWh": ("kWh", 1000),
+    "kJ": ("kWh", 1 / 3600), "MJ": ("kWh", 1 / 3.6), "GJ": ("kWh", 1000 / 3.6),
+    "kcal": ("kWh", 0.001163), "Mcal": ("kWh", 1.163), "Gcal": ("kWh", 1163),
+}  # fmt: skip
+WATER = re.compile(r"vand(?!varm)|water|drik")
+HEAT = re.compile(r"varme|heat|fjern|district|gas|kamstrup|multical")
+NIGHT = range(5)  # timerne fra midnat, hvor der burde være stille
+DRIP = 0.001  # m³ i timen. Mindre kan være en dryppende hane eller en unøjagtig måler
 ROLLING = {"day": 1, "week": 7, "month": 30}  # dage
 CALENDAR = {"quarter": 3, "half": 6, "year": 12}  # måneder
 # Tællere, der begynder forfra, er et dårligere gæt end enhedens samlede forbrug
@@ -157,6 +170,120 @@ def candidates(hass: HomeAssistant, used: Iterable[str]) -> list[dict[str, Any]]
     for _, row in best.values():
         row["best"] = True
     return sorted(rows, key=lambda r: (not r["best"], (r["device"] or r["name"]).casefold()))
+
+
+@callback
+def flow_candidates(hass: HomeAssistant, used: Iterable[str]) -> list[dict[str, str]]:
+    """Målere af vand og varme, der kan tilføjes."""
+    used, rows = set(used), []
+    for state in hass.states.async_all("sensor"):
+        unit, kind = (state.attributes.get(k) for k in ("unit_of_measurement", "device_class"))
+        if (
+            state.entity_id in used
+            or unit not in SHOWN
+            or state.attributes.get("state_class") not in ("total", "total_increasing")
+        ):
+            continue
+        words = f"{state.entity_id} {state.name}".casefold()
+        volume = SHOWN[unit][0] == "m³"
+        wet = volume and kind != "gas" and (WATER.search(words) or not HEAT.search(words))
+        if kind == "water" or wet:
+            what = "water"
+        elif volume or unit not in ENERGY or HEAT.search(words):
+            what = "heat"
+        else:
+            continue  # en almindelig elmåler
+        rows.append({"id": state.entity_id, "name": str(state.name), "kind": what})
+    return sorted(rows, key=lambda r: (r["kind"] != "water", r["name"].casefold()))
+
+
+async def energy_flows(hass: HomeAssistant) -> list[dict[str, Any]]:
+    """Vand og varme fra Home Assistants energi-overblik, og prisen, hvis den er skrevet dér."""
+    if "energy" not in hass.config.components:
+        return []
+    from homeassistant.components.energy.data import async_get_manager  # noqa: PLC0415
+
+    data: Any = (await async_get_manager(hass)).data or {}
+    rows = [
+        {
+            "id": row["stat_energy_from"],
+            "name": str(row.get("name") or ""),
+            "kind": "water" if row["type"] == "water" else "heat",
+            "price": row.get("number_energy_price"),
+        }
+        for row in data.get("energy_sources", [])
+        if row.get("type") in ("gas", "water") and row.get("stat_energy_from")
+    ]
+    rows += [
+        {
+            "id": row["stat_consumption"],
+            "name": str(row.get("name") or ""),
+            "kind": "water",
+            "price": None,
+        }
+        for row in data.get("device_consumption_water", [])
+        if row.get("stat_consumption")
+    ]
+    gallons = hass.config.units is not METRIC_SYSTEM
+    for row in rows:
+        # Home Assistant regner prisen på vand pr. m³, uanset hvad måleren tæller i. Prisen på gas
+        # er derimod pr. den enhed, måleren har
+        water = "gal" if gallons else "m³"
+        unit = SHOWN.get(water if row["kind"] == "water" else _unit(hass, row["id"]))
+        good = isinstance(row["price"], int | float) and unit
+        row["price"] = round(row["price"] / unit[1], 4) if good and unit else None
+    return rows
+
+
+def _unit(hass: HomeAssistant, entity: str) -> str:
+    state = hass.states.get(entity)
+    return str(state.attributes.get("unit_of_measurement")) if state else ""
+
+
+def merge_flows(chosen: list[dict[str, Any]], found: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Dem fra energi-overblikket kommer med af sig selv. Ens egen pris går forud."""
+    prices = {f["id"]: f["price"] for f in found}
+    rows = [{**f, "known": prices.get(f["id"])} for f in chosen]
+    known = {f["id"] for f in chosen}
+    for row in found:
+        if row["id"] not in known:
+            night = row["kind"] == "water"
+            rows.append({**row, "known": row["price"], "price": None, "show": True, "night": night})
+    return rows
+
+
+async def flows(usage: Usage, settings: Mapping[str, Any], now: datetime) -> list[dict[str, Any]]:
+    """Brugt vand og varme i de samme perioder som strømmen."""
+    rows = merge_flows(settings["flows"], await energy_flows(usage.hass))
+    hours, out = await usage.hours((r["id"] for r in rows), now), []
+    for row in rows:
+        mine, state = hours.get(row["id"], {}), usage.hass.states.get(row["id"])
+        price = row["known"] if row["price"] is None else row["price"]
+        prices = {} if price is None else dict.fromkeys(mine, price)
+        name = row["name"] or (str(state.name) if state else row["id"])
+        usual = "m³" if row["kind"] == "water" else "kWh"
+        shown = SHOWN.get(_unit(usage.hass, row["id"]), (usual, 1))[0]
+        out.append({**row, "name": name, "unit": shown, **summary(mine, prices, now)})
+    return sorted(out, key=lambda r: (FLOWS.index(r["kind"]), r["name"].casefold()))
+
+
+async def running_water(
+    usage: Usage, settings: Mapping[str, Any], now: datetime
+) -> dict[str, tuple[str, float | None]]:
+    """{måler: (navn, liter)} for i nat. 0 liter = der var stille, og None = det vides ikke."""
+    rows = merge_flows(settings["flows"], await energy_flows(usage.hass))
+    rows = [r for r in rows if r["night"]]
+    hours = await usage.hours((r["id"] for r in rows), now)
+    midnight = starts(now)["today"]
+    out: dict[str, tuple[str, float | None]] = {}
+    for row in rows:
+        night = [hours.get(row["id"], {}).get(midnight + HOUR * i) for i in NIGHT]
+        used = [n or 0.0 for n in night]
+        state = usage.hass.states.get(row["id"])
+        name = row["name"] or (str(state.name) if state else row["id"])
+        litres = sum(used) * 1000 if min(used) >= DRIP - 1e-9 else 0.0
+        out[row["id"]] = (name, None if None in night else litres)
+    return out
 
 
 async def energy_overview(hass: HomeAssistant) -> tuple[list[str], list[str], list[dict[str, str]]]:
@@ -304,7 +431,7 @@ async def overview(
     whole = add(found.get(g, {}) for g in grid)
     spent = add(found.get(c, {}) for c in costs)
     prices = past_prices(_sensor_only(found.get(own, {}), now), slots, spent, whole)
-    rows = []
+    rows, flowing = [], await flows(usage, settings, now)
     for meter in meters:
         state = hass.states.get(meter["id"])
         name = meter["name"] or (str(state.name) if state else meter["id"])
@@ -314,6 +441,8 @@ async def overview(
         "bill": bill(whole, prices, fees, now),
         "meters": sorted(rows, key=lambda r: -r["periods"]["month"]["kwh"]),
         "other": candidates(hass, [*grid, *(m["id"] for m in meters)]),
+        "flows": flowing,
+        "other_flows": flow_candidates(hass, (f["id"] for f in flowing)),
         "periods": {"house": settings["periods_house"], "each": settings["periods_each"]},
         "all": {"house": list(PERIODS), "each": list(EACH)},
         "now": now.astimezone(dt_util.UTC).isoformat(),

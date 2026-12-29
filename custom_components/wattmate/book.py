@@ -7,10 +7,11 @@ import re
 import uuid
 from collections.abc import Mapping
 from copy import deepcopy
-from datetime import UTC, datetime, timedelta, tzinfo
+from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
 
 from . import danish
+from .const import FLOWS
 from .prices import QUARTER, Prices, floor, within
 
 MAX_MACHINES, MAX_RUNS = 100, 200
@@ -87,6 +88,8 @@ SETTINGS: dict[str, Any] = {
     "cheap_to": None, "dear_from": None,  # egne grænser i kr. pr. kWh. None = efter dagen
     "meters": [],  # enheder på siden med forbrug: {"id", "name", "show"}
     "periods_house": list(PERIODS), "periods_each": ["day", "week", "month"],
+    "flows": [],  # vand og varme: {"id", "kind", "name", "show", "price", "night"}
+    "green": "",  # hvad der er den bedste tid: "" = billigst, "mix" = begge dele, "green" = CO₂
     "colors": [],  # egne farver til billig, mellem og dyr. Tom = appens
 }  # fmt: skip
 LATE = timedelta(minutes=30)  # er en plan mere forsinket, starter den ikke af sig selv
@@ -195,6 +198,14 @@ def _meter(raw: Mapping[str, Any]) -> dict[str, Any]:
     return {"id": raw["id"], "name": _text(raw.get("name")), "show": raw.get("show") is not False}
 
 
+def _flow(raw: Mapping[str, Any]) -> dict[str, Any]:
+    """En måler af vand eller varme. price er pr. m³ eller kWh. night = sig til om løbende vand."""
+    if raw["kind"] not in FLOWS:
+        raise BookError("invalid")
+    row = {**_meter(raw), "kind": raw["kind"], "price": _number(raw.get("price"), 0, 10_000)}
+    return {**row, "night": raw["kind"] == "water" and raw.get("night") is not False}
+
+
 def estimate(machine: Mapping[str, Any], program: str) -> tuple[float, float]:
     """(timer, kWh) for et program, der ikke er målt. Maskinens energimærke retter tallene til."""
     kind, own = machine["kind"], (machine["hours"], machine["kwh"])
@@ -268,6 +279,8 @@ class Book:
         self.settings: dict[str, Any] = {**SETTINGS, **(data.get("settings") or {})}
         self.paused = bool(data.get("paused"))  # vi er på rejse, så intet starter af sig selv
         self.news = str(data.get("news") or "")  # den dag, der sidst er sagt nye tariffer om
+        # Vand, der løber om natten: {måler: {"since", "told", "litres"}}
+        self.leaks: dict[str, dict[str, Any]] = data.get("leaks") or {}
         # Sparet pr. måned: {"2026-12": [målt, skønnet]}. Tallene bliver, når kørsler ryger ud
         self.saved: dict[str, list[float]] = data.get("saved") or {}
         if "saved" not in data:
@@ -312,6 +325,7 @@ class Book:
             "saved": self.saved,
             "paused": self.paused,
             "news": self.news,
+            "leaks": self.leaks,
         }
 
     # --- backup ----------------------------------------------------------------------------
@@ -509,10 +523,12 @@ class Book:
         return round(max(machine["size"] * (machine["target"] - level) / 100 / LOSS, 0.1), 2)
 
     def beside(self, key: str, prices: Prices, now: datetime) -> Prices:
-        """Priserne, som de er for denne maskine, når de andres planer har taget deres."""
-        limit = self.settings["limit"]
+        """Priserne, som de er for denne maskine, når de andres planer har taget deres.
+
+        De andre apps (key er tom) spørger efter den billigste tid, også når vi vælger grønt."""
+        limit, green = self.settings["limit"], self.settings["green"] if key else ""
         if not limit and not prices.sun:
-            return prices
+            return prices.beside({}, 0, green) if green else prices
         busy: dict[datetime, float] = {}
         for other, machine in self.machines.items():
             plan, run, cycle = machine["plan"], machine["run"], machine["cycle"]
@@ -530,7 +546,7 @@ class Book:
                 slot = floor(start + QUARTER * i)
                 if slot + QUARTER > now:
                     busy[slot] = busy.get(slot, 0) + kwh
-        return prices.beside(busy, limit)
+        return prices.beside(busy, limit, green)
 
     def best(
         self,
@@ -541,7 +557,7 @@ class Book:
         program: str = "",
         ready: int | None = -1,
     ) -> dict[str, Any] | None:
-        """Den billigste start. ready = -1 er maskinens egen grænse, og None er ingen."""
+        """Den bedste start. ready = -1 er maskinens egen grænse, og None er ingen."""
         return self.beside(key, prices, now).best(now, *self._rules(key, now, zone, program, ready))
 
     def starts(
@@ -594,10 +610,7 @@ class Book:
         if best is None or best["start"] - first >= QUARTER:
             return None
         machine["told"] = today
-        row = prices.day(now, zone)
-        if max(row) - min(row) < 0.1 * max(abs(sum(row) / len(row)), 0.01):
-            return None  # prisen er den samme hele dagen
-        return best["end"]
+        return best["end"] if mine.varies(now, zone) else None  # det samme hele dagen
 
     # --- planer ----------------------------------------------------------------------------
 
@@ -778,6 +791,17 @@ class Book:
         """Det er i orden. Fra nu af er det nye forbrug det normale."""
         self.machine(key).update(odd=None, calm=_iso(now))
 
+    def leak(self, key: str, litres: float, today: date) -> bool:
+        """Vand, der løb hele natten, eller 0. Skal det siges? Bliver det ved, så hver uge."""
+        if not litres:
+            self.leaks.pop(key, None)
+            return False
+        old = self.leaks.get(key) or {"since": today.isoformat(), "told": ""}
+        tell = not old["told"] or (today - date.fromisoformat(old["told"])).days >= 7
+        told = today.isoformat() if tell else old["told"]
+        self.leaks[key] = {"since": old["since"], "told": told, "litres": round(litres)}
+        return tell
+
     def remove_run(self, run_id: str) -> None:
         run = next((r for r in self.runs if r["id"] == run_id), None)
         if run is None:
@@ -925,6 +949,18 @@ class Book:
             if not isinstance(raw["meters"], list) or len(raw["meters"]) > 60:
                 raise BookError("invalid")
             new["meters"] = list({m["id"]: m for m in map(_meter, raw["meters"])}.values())
+        if "flows" in raw:
+            if not isinstance(raw["flows"], list) or len(raw["flows"]) > 30:
+                raise BookError("invalid")
+            new["flows"] = list({f["id"]: f for f in map(_flow, raw["flows"])}.values())
+            watched = {f["id"] for f in new["flows"] if f["night"]}
+            for row in (*self.settings["flows"], *new["flows"]):
+                if row["id"] not in watched:
+                    self.leaks.pop(row["id"], None)
+        if "green" in raw:
+            if raw["green"] not in ("", "mix", "green"):
+                raise BookError("invalid")
+            new["green"] = raw["green"]
         if "tariffs" in raw:
             rows = raw["tariffs"]
             if not isinstance(rows, list) or len(rows) > 12:
@@ -986,9 +1022,11 @@ class Book:
                         "end": _iso(best["end"]),
                         "cost": round(best["cost"], 4),
                         "sun": round(mine.free(best["start"], usual["shape"]), 2),
+                        "co2": mine.grams(best["start"], usual["shape"]),
                     },
                     "level": self.levels.get(key),
                     "now": None if cost is None else round(cost, 4),
+                    "co2": mine.grams(now, usual["shape"]),
                     "ends": ends,
                     "planned": None if planned is None else round(planned, 4),
                     "run": run and {k: run[k] for k in ("start", "kwh", "cost")},
@@ -1001,11 +1039,13 @@ class Book:
             rows = [p for i in range(4) if (p := prices.at(hour + QUARTER * i)) is not None]
             if rows:
                 price_then = sum(rows) / len(rows)
+                gas = [g for i in range(4) if (g := prices.co2.get(hour + QUARTER * i)) is not None]
                 hours.append(
                     {
                         "start": _iso(hour),
                         "price": round(price_then, 4),
                         "level": prices.level(hour, zone, price_then) or "normal",
+                        "co2": round(sum(gas) / len(gas)) if gas else None,
                         "sun": round(
                             sum(prices.sun.get(hour + QUARTER * i, 0) for i in range(4)), 2
                         ),
@@ -1023,6 +1063,8 @@ class Book:
             "solar": bool(prices.sun),
             "price": None if price is None else round(price, 4),
             "level": prices.level(now, zone),
+            "co2": prices.co2.get(floor(now)),
+            "leaks": self.leaks,
             "hours": hours,
             "now": _iso(now),
         }

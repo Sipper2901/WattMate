@@ -30,7 +30,7 @@ from homeassistant.util import dt as dt_util
 
 from . import house, hub
 from .book import Book, BookError, clock, flat
-from .const import DOMAIN, PANEL_URL, SIGNAL, STATIC_URL
+from .const import BACKUP, DOMAIN, PANEL_URL, SIGNAL, STATIC_URL
 from .coordinator import WattMate, WattMateEntry
 from .prices import moment
 
@@ -310,7 +310,6 @@ async def ws_do(
 
 # ---- backup ----
 
-BACKUP = 1  # udgaven af filens indhold
 MAX_BACKUP = 10 * 1024 * 1024
 
 

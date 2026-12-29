@@ -9,6 +9,7 @@ export const USAGE_CSS = `
 .eat { padding: 14px; margin-bottom: 8px; border-radius: 16px; border: 1px solid var(--line); background: var(--card); overflow-wrap: anywhere; }
 .eat table { width: 100%; margin-top: 6px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .eat td { padding: 6px 0; border-top: 1px solid var(--line); text-align: right; } .eat td:first-child { text-align: left; }
+.flow { padding: 8px 0; border-bottom: 1px solid var(--line); } .flow small { display: block; overflow-wrap: anywhere; }
 .meter { display: grid; grid-template-columns: 22px 1fr; gap: 12px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .meter > input[type=checkbox] { width: 22px; height: 22px; margin: 0; } .meter label { margin: 0; } .meter small { display: block; overflow-wrap: anywhere; }
 `;
@@ -82,6 +83,40 @@ const meter = (app, one, keys) => `<div class="eat"><b>🔌 ${esc(one.name)}</b>
   return `<tr><td>${app.t(NAMES[key])}${from ? `<br><small>${from}</small>` : ""}</td><td>${kwh(app, row.kwh)}</td><td><b>${cost(app, row)}</b></td></tr>`;
 }).join("")}</table>` : `<br><small>${app.t("u_nodata")}</small>`}</div>`;
 
+/** Vand under en kubikmeter er lettere at forstå i liter. */
+const amount = (app, one, n) => (one.kind === "water" && one.unit === "m³" && n < 1 ? app.t("f_litres", { n: app.num(n * 1000, 0) }) : `${esc(app.num(n, n < 10 ? 2 : n < 100 ? 1 : 0))} ${esc(one.unit)}`);
+const FLOW = { water: "💧", heat: "🔥" };
+
+const flow = (app, one, keys, leak) => `<div class="eat"><b>${FLOW[one.kind]} ${esc(one.name)}</b>${leak ? `<div class="state no">${app.t("leakText", { n: app.num(leak.litres, 0) })}</div>` : ""}${one.from ? `<table>${keys.map((key) => {
+  const row = one.periods[key];
+  const from = since(app, one, row);
+  return `<tr><td>${app.t(NAMES[key])}${from ? `<br><small>${from}</small>` : ""}</td><td>${amount(app, one, row.kwh)}</td><td><b>${cost(app, row)}</b></td></tr>`;
+}).join("")}</table>${one.price === null && one.known === null && app.admin ? `<small>${app.t("f_noprice")}</small>` : ""}` : `<br><small>${app.t("u_nodata")}</small>`}</div>`;
+
+const flowsView = (app, { flows, other_flows: other, periods }) => {
+  if (!flows.length && !(app.admin && other.length)) return "";
+  const rows = flows.filter((f) => f.show).map((f) => flow(app, f, periods.each, (app.data.leaks || {})[f.id]));
+  return `<h2>${app.t("f_title")}</h2>${rows.join("") || `<div class="empty">${app.t("f_none")}</div>`}${app.admin ? `<div class="acts"><button class="btn" data-act="flows">✏️ ${app.t("f_edit")}</button></div>` : ""}`;
+};
+
+/** Målerne af vand og varme: navn, pris, og om der skal holdes øje om natten. */
+export const flowsForm = (app) => {
+  const { flows, other_flows: other } = app.usage;
+  const line = (f, i, on) => `<div class="flow"><label class="check"><input type="checkbox" name="f_show" value="${i}" ${on ? "checked" : ""}><span>${FLOW[f.kind]} ${esc(f.name)}<small>${esc(f.id)}</small></span></label>${on || f.price !== undefined ? `<div class="two"><label>${app.t("name")}<input name="f_name_${i}" value="${esc(f.name)}" maxlength="80"></label>
+    <label>${app.t("f_price", { unit: f.unit })}<input name="f_price_${i}" inputmode="decimal" value="${f.price === null ? "" : esc(app.plain(f.price, 4))}" placeholder="${f.known === null ? "" : esc(app.plain(f.known, 4))}"></label></div>
+    ${f.kind === "water" ? `<label class="check"><input type="checkbox" name="f_night" value="${i}" ${f.night ? "checked" : ""}>${app.t("f_night")}</label>` : ""}` : ""}</div>`;
+  app.open(`${app.head(app.t("f_edit"))}<form>${flows.map((f, i) => line(f, i, f.show)).join("")}
+    ${flows.length ? `<small>${app.t("f_hint")}</small>` : ""}
+    ${other.length ? `<h3>${app.t("f_found")}</h3>${other.map((f, i) => line(f, flows.length + i, false)).join("")}` : `<p class="sub">${app.t("f_nomore")}</p>`}
+    <p class="err" role="alert"></p><div class="acts"><button class="btn go">${app.t("save")}</button><button class="btn" type="button" data-act="close">${app.t("cancel")}</button></div></form>`);
+  app.onSave = (data) => {
+    const [show, night] = [data.getAll("f_show"), data.getAll("f_night")];
+    const old = flows.map((f, i) => ({ id: f.id, kind: f.kind, name: data.get(`f_name_${i}`), price: data.get(`f_price_${i}`), show: show.includes(String(i)), night: night.includes(String(i)) }));
+    const added = other.filter((_, i) => show.includes(String(flows.length + i))).map((f) => ({ id: f.id, kind: f.kind, name: f.name, price: "", show: true, night: true }));
+    return save(app, { flows: [...old, ...added] });
+  };
+};
+
 export const usageView = (app) => {
   const data = app.usage;
   if (!data) return `<div class="empty">${app.t(app.usageFailed ? "e_failed" : "loading")}</div>`;
@@ -89,7 +124,7 @@ export const usageView = (app) => {
   const button = (key, icon, act, go = "") => (app.admin ? `<button class="btn ${go}" data-act="${act}">${icon} ${app.t(key)}</button>` : "");
   return `${bill(app, data.bill)}${data.periods.house.length ? `<h2>${app.t("u_house")}</h2>${house(app, data)}` : ""}
     ${data.periods.each.length ? `<h2>${app.t("u_each")}</h2>${rows.map((m) => meter(app, m, data.periods.each)).join("") || `<div class="empty">${app.t("u_none")}</div>`}` : ""}
-    <div class="acts">${button("u_add", "＋", "usage-add", "go")}${button("u_choose", "⚙️", "usage-choose")}</div>`;
+    <div class="acts">${button("u_add", "＋", "usage-add", "go")}${button("u_choose", "⚙️", "usage-choose")}</div>${flowsView(app, data)}`;
 };
 
 /** Vælg, hvad der bliver vist. Alt bliver talt med, uanset om det er slået til. */
