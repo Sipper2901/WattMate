@@ -34,6 +34,7 @@ SHOWN: dict[str, tuple[str, float]] = {
 }  # fmt: skip
 WATER = re.compile(r"vand(?!varm)|water|drik")
 HEAT = re.compile(r"varme|heat|fjern|district|gas|kamstrup|multical")
+QUIET = 6  # timer i træk
 NIGHT = range(5)  # timerne fra midnat, hvor der burde være stille
 DRIP = 0.001  # m³ i timen. Mindre kan være en dryppende hane eller en unøjagtig måler
 ROLLING = {"day": 1, "week": 7, "month": 30}  # dage
@@ -97,6 +98,59 @@ def summary(hours: Hours, prices: Mapping[float, float], now: datetime) -> dict[
             for key in PERIODS
         },
     }
+
+
+def always(hours: Hours, now: datetime) -> float | None:
+    """Det, der altid bliver brugt, i watt: de seks timer i træk den sidste uge med det laveste
+    forbrug. Et køleskab går til og fra, så én time er ikke nok. None = der er målt for kort tid."""
+    last = now.timestamp() // HOUR * HOUR - HOUR
+    begin = last - 7 * 24 * HOUR
+    rows = {h: k for h, k in hours.items() if begin <= h < last}
+    if len(rows) < 5 * 24:
+        return None
+    found = []
+    for hour in rows:
+        part = [rows.get(hour + HOUR * i) for i in range(QUIET)]
+        if None not in part:
+            found.append(sum(p or 0.0 for p in part) / QUIET)
+    return round(min(found) * 1000, 1) if found else None
+
+
+def hidden(
+    house: Hours, meters: Iterable[tuple[str, Hours]], prices: Mapping[float, float], now: datetime
+) -> dict[str, Any] | None:
+    """Strøm, der bliver brugt hele døgnet, og hvad den koster om året."""
+    recent = [p for h, p in prices.items() if h >= now.timestamp() - 30 * 24 * HOUR]
+    price = sum(recent) / len(recent) if recent else None
+
+    def row(name: str, watts: float) -> dict[str, Any]:
+        kwh = watts * 8.76
+        cost = None if price is None else round(kwh * price, 2)
+        return {"name": name, "watts": round(watts, 1), "kwh": round(kwh), "cost": cost}
+
+    whole = always(house, now)
+    rows = [row(name, w) for name, h in meters if (w := always(h, now)) is not None and w >= 0.5]
+    if whole is None and not rows:
+        return None
+    rows.sort(key=lambda r: -r["watts"])
+    known = sum(r["watts"] for r in rows)
+    return {
+        "house": None if whole is None else row("", whole),
+        # Det, ingen af målerne kan forklare
+        "rest": row("", whole - known) if whole is not None and rows and whole > known else None,
+        "rows": rows,
+    }
+
+
+def usual_day(hours: Hours, now: datetime) -> dict[int, float]:
+    """Husets forbrug i hver af døgnets timer, som det var i gennemsnit de sidste to uger."""
+    last = now.timestamp() // HOUR * HOUR - HOUR
+    rows: dict[int, list[float]] = {}
+    for hour, kwh in hours.items():
+        if last - 14 * 24 * HOUR <= hour < last:
+            local = datetime.fromtimestamp(hour, now.tzinfo)
+            rows.setdefault(local.hour, []).append(kwh)
+    return {h: sum(r) / len(r) for h, r in rows.items()}
 
 
 def bill(
@@ -444,6 +498,12 @@ async def overview(
     return {
         "house": summary(whole, prices, now) if grid else None,
         "bill": bill(whole, prices, fees, now),
+        "hidden": hidden(
+            whole,
+            ((r["name"], found.get(r["id"], {})) for r in rows if r["show"]),
+            prices,
+            now,
+        ),
         "meters": sorted(rows, key=lambda r: -r["periods"]["month"]["kwh"]),
         "other": candidates(hass, [*grid, *(m["id"] for m in meters)]),
         "flows": flowing,
@@ -452,6 +512,14 @@ async def overview(
         "all": {"house": list(PERIODS), "each": list(EACH)},
         "now": now.astimezone(dt_util.UTC).isoformat(),
     }
+
+
+async def house_day(usage: Usage, house: str, now: datetime) -> dict[int, float]:
+    """Husets forbrug time for time på en almindelig dag. Tom, når der ikke er en måler."""
+    grid, _, _ = await energy_overview(usage.hass)
+    grid = grid or [house] * bool(house)
+    found = await usage.hours(grid, now)
+    return usual_day(add(found.get(g, {}) for g in grid), now)
 
 
 def _sensor_only(own: Hours, now: datetime) -> Hours:
