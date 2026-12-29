@@ -220,6 +220,10 @@ async def _address(mate: WattMate, data: dict[str, Any]) -> Any:
     return await mate.search_address(str(data["text"]))
 
 
+async def _water_price(mate: WattMate, data: dict[str, Any]) -> Any:
+    return await mate.water_price(data.get("address"))
+
+
 async def _firms(mate: WattMate, data: dict[str, Any]) -> Any:
     return await mate.firms(data["area"])
 
@@ -260,6 +264,7 @@ ACTIONS: dict[str, Action] = {
     "import": _import,
     "grids": _grids,
     "address": _address,
+    "water_price": _water_price,
     "firms": _firms,
     "compare": _compare,
     "deal": _deal,
@@ -273,6 +278,7 @@ ADMIN = (
     "import",
     "grids",
     "address",
+    "water_price",
     "firms",
     "compare",
     "deal",

@@ -3,7 +3,7 @@ import { dress, follow, lookCss, lookOf, lookTitle, on, openLook, wear } from ".
 import { hubTitle, offerUndo, openHub } from "./hub.js";
 import { DESIGNS, LEVELS, PRICE_CSS, SHADES, daysView, priceView } from "./price.js";
 import { BEST, KINDS, TEXT, say } from "./text.js";
-import { USAGE_CSS, compareForm, flowsForm, usageAdd, usageForm, usageView } from "./usage.js";
+import { USAGE_CSS, compareForm, flowsForm, usageAdd, usageForm, usageView, waterAddress, waterPrice } from "./usage.js";
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const PARTS = ["🌙", "🌅", "☕", "☀️", "🌆"]; // nat, morgen, formiddag, eftermiddag, aften
@@ -75,7 +75,7 @@ label.check input { width: 22px; min-height: 22px; margin: 0; flex: none; }
 summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; margin-top: 8px; }
 summary::before { content: "▸"; margin-right: 8px; }
 details[open] > summary::before { content: "▾"; }
-.toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); padding: 12px 18px; border-radius: 12px; background: #222; color: #fff; z-index: 9; max-width: 90vw; }
+.toast { position: fixed; left: 50%; bottom: 88px; transform: translateX(-50%); padding: 12px 18px; border-radius: 12px; background: #222; color: #fff; z-index: 9; max-width: 90vw; }
 .now { display: flex; align-items: center; gap: 14px; padding: 16px; border-radius: 16px; border: 1px solid var(--line); background: var(--card); }
 .now b { font-size: 1.7rem; display: block; }
 .badge { padding: 4px 12px; border-radius: 20px; color: #fff; font-weight: 600; white-space: nowrap; }
@@ -967,6 +967,9 @@ class WattMatePanel extends Base {
     else if (act === "deals") compareForm(this);
     else if (act === "find-address") this.findAddress(el);
     else if (act === "address") this.useAddress(id, el);
+    else if (act === "water-price") waterPrice(this, data.row, id, el);
+    else if (act === "water-address") waterAddress(this, data.row, el);
+    else if (act === "water-use") this.useWater(data.row, data.n);
     else if (act === "export") this.download("/api/wattmate/backup");
     else if (act === "import" && (id === "add" || this.armed(el))) this.useBackup(id, el);
     else if (act === "add-tariff") el.closest("form").querySelector("#tariffs").insertAdjacentHTML("beforeend", this.tariff({}));

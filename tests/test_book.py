@@ -246,3 +246,21 @@ def test_en_umulig_koersel_i_en_backup(start, end) -> None:
     data["runs"] = [{**run, "start": start, "end": end}]
     with pytest.raises(BookError, match="backup"):
         Book.restore(data, DK)
+
+
+def test_backup_afbryder_ikke_det_der_er_i_gang() -> None:
+    book, now = Book(), datetime(2026, 12, 28, 12, tzinfo=UTC)
+    key = book.save_machine({"name": "Vask", "kind": "washer", "meter": "sensor.vask"})
+    book.plan(key, now + timedelta(hours=3), False, now)
+    run = {"start": now.isoformat(), "kwh": 0.2, "cost": 0.5}
+    book.machines[key]["run"], book.paused = run, True
+    data = book.dump()
+    new = Book.restore(data)
+    assert new.machines[key]["plan"] is None and new.machines[key]["run"] is None
+    new.go_on(book)
+    assert new.machines[key]["plan"] == book.machines[key]["plan"]
+    assert new.machines[key]["run"] == run and new.paused
+    new = Book.restore(data)
+    new.machines[key].update(meter="sensor.en_anden", starter="switch.x")
+    new.go_on(book)
+    assert new.machines[key]["plan"] is None and new.machines[key]["run"] is None

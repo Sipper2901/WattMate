@@ -88,7 +88,8 @@ SETTINGS: dict[str, Any] = {
     "cheap_to": None, "dear_from": None,  # egne grænser i kr. pr. kWh. None = efter dagen
     "meters": [],  # enheder på siden med forbrug: {"id", "name", "show"}
     "periods_house": list(PERIODS), "periods_each": ["day", "week", "month"],
-    "flows": [],  # vand og varme: {"id", "kind", "name", "show", "price", "night"}
+    "flows": [],  # vand og varme: {"id", "kind", "name", "show", "price", "fee", "night",
+    # "watch", "drain", "source"}
     "green": "",  # hvad der er den bedste tid: "" = billigst, "mix" = begge dele, "green" = CO₂
     "free": True, "free_to": None,  # sig til, når prisen er under så meget. None = appens grænse
     "battery": None,  # husbatteriet: {"size", "power", "loss", "keep", "wear", "sensor"}
@@ -200,12 +201,36 @@ def _meter(raw: Mapping[str, Any]) -> dict[str, Any]:
     return {"id": raw["id"], "name": _text(raw.get("name")), "show": raw.get("show") is not False}
 
 
+def _source(raw: Any, price: float | None) -> dict[str, Any] | None:
+    """Hvor vandprisen er fra. Har man selv rettet prisen, bliver den ikke fulgt længere."""
+    if not raw or price is None:
+        return None
+    if not danish.UUID.match(str(raw["id"])):
+        raise BookError("invalid")
+    known = _number(raw["price"], 0, 1000)
+    if known is None or abs(known - price) > 0.0001:
+        return None
+    return {
+        "id": str(raw["id"]).lower(),
+        "name": _text(raw["name"], 120),
+        "area": _text(raw.get("area"), 120),
+        "price": known,
+        "fee": _number(raw.get("fee"), 0, 100_000) or 0.0,
+    }
+
+
 def _flow(raw: Mapping[str, Any]) -> dict[str, Any]:
-    """En måler af vand eller varme. price er pr. m³ eller kWh. night = sig til om løbende vand."""
+    """En måler af vand eller varme. price er pr. m³ eller kWh, og fee er det faste beløb pr. år.
+    drain er spildevand pr. m³ oven i prisen, og source er adressen, prisen er slået op på.
+    night = sig til om løbende vand, og watch = sig til om et usædvanligt stort forbrug."""
     if raw["kind"] not in FLOWS:
         raise BookError("invalid")
     row = {**_meter(raw), "kind": raw["kind"], "price": _number(raw.get("price"), 0, 10_000)}
-    return {**row, "night": raw["kind"] == "water" and raw.get("night") is not False}
+    row |= {"fee": _number(raw.get("fee"), 0, 100_000), "watch": raw.get("watch") is not False}
+    water = raw["kind"] == "water"
+    row["drain"] = _number(raw.get("drain"), 0, 10_000) if water else None
+    row["source"] = _source(raw.get("source"), row["price"]) if water else None
+    return {**row, "night": water and raw.get("night") is not False}
 
 
 def estimate(machine: Mapping[str, Any], program: str) -> tuple[float, float]:
@@ -302,6 +327,7 @@ class Book:
             for run in self.runs:
                 self._save(run, 1)
         self.free = str(data.get("free") or "")  # slutningen af den, der er sagt til om
+        self.big = str(data.get("big") or "")  # dagen, der sidst er sagt til om et stort forbrug
         self.levels: dict[str, float] = {}  # bilens batteri lige nu i procent. Gemmes ikke
         for key, machine in self.machines.items():
             for name, empty in (
@@ -343,6 +369,7 @@ class Book:
             "news": self.news,
             "leaks": self.leaks,
             "free": self.free,
+            "big": self.big,
         }
 
     # --- backup ----------------------------------------------------------------------------
@@ -382,6 +409,17 @@ class Book:
         except (AttributeError, LookupError, OverflowError, TypeError, ValueError) as err:
             raise BookError("backup") from err
         return book
+
+    def go_on(self, old: Book) -> None:
+        """Bogen er hentet fra en backup, men det, der kører, er nu og ikke dengang."""
+        self.paused = old.paused
+        for key, machine in self.machines.items():
+            if (now := old.machines.get(key)) is None:
+                continue
+            if machine["meter"] == now["meter"]:
+                machine["run"], machine["last"] = now["run"], now["last"]
+            if machine["starter"] == now["starter"]:
+                machine["plan"], machine["cycle"] = now["plan"], now["cycle"]
 
     def add_missing(self, other: Book) -> None:
         """Tag det med fra en backup, som ikke er her i forvejen. Intet bliver ændret."""

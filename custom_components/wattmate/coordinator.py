@@ -22,7 +22,7 @@ from homeassistant.helpers.event import async_track_state_change_event, async_tr
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from . import appliance, battery, copies, danish, house, hub, mates, post, problems
+from . import appliance, battery, copies, danish, house, hub, mates, post, problems, water
 from .book import AHEAD, APPLIANCE, Book, BookError, flat
 from .const import (
     BACKUP,
@@ -40,7 +40,7 @@ from .prices import QUARTER, Prices, floor, read
 from .sheet import LIKELY, MAKERS, clean, fetch
 from .speak import Speak
 from .undo import Undo
-from .usage import Usage, house_day, overview, running_water
+from .usage import Usage, big_days, house_day, overview, running_water
 
 _LOGGER = logging.getLogger(__name__)
 NORDPOOL = "nordpool:"  # Home Assistants egen Nord Pool har ingen liste i sensoren
@@ -134,6 +134,17 @@ SAY = {
         "toilet, der løber, en hane eller et utæt rør.",
         "{name} measured about {litres} litres between midnight and 5 am without a single pause. "
         "Look for a running toilet, a tap or a leaking pipe.",
+    ),
+    "big": ("Usædvanligt stort forbrug", "Unusually high usage"),
+    "big_text": (
+        "{name}: {used} i går. Normalt er det {usual} om dagen.",
+        "{name}: {used} yesterday. It is usually {usual} a day.",
+    ),
+    "litres": ("{n} liter", "{n} litres"),
+    "water_new": ("Ny pris på vand", "New water price"),
+    "water_new_text": (
+        "{name}: 1 m³ koster nu {new} (før {old}), og det faste beløb er {fee} om året.",
+        "{name}: 1 m³ now costs {new} (was {old}), and the fixed fee is {fee} a year.",
     ),
     "leak_note": ("{litres} liter i nat", "{litres} litres last night"),
     "odd": ("{name} bruger mere strøm end normalt", "{name} is using more power than usual"),
@@ -258,6 +269,8 @@ class WattMate:
         self._raw: dict[datetime, float] = {}  # priser, som de kom, uden moms og tarif
         self._source: tuple[Any, ...] | None = None
         self._parts: dict[datetime, dict[str, float]] = {}  # hvad prisen består af
+        # Først lidt efter en start, og ikke alle hjem på samme tid
+        self._water_at = dt_util.utcnow() + timedelta(minutes=10 + 350 * random.random())
         self._again: datetime | None = None  # næste gang, der hentes fra Strømligning
         self._check: datetime | None = None  # næste gang, aftalen slås op på listen
         self.gone = 0  # så mange gange i træk er aftalen ikke fundet
@@ -492,7 +505,7 @@ class WattMate:
         if self.seen is None:
             raise BookError("gone")
         if replace:
-            self.seen.paused = self.book.paused  # rejsen er nu og ikke dengang
+            self.seen.go_on(self.book)
             self.book = self.seen
         else:
             self.book.add_missing(self.seen)
@@ -1065,6 +1078,90 @@ class WattMate:
                 raise
             raise BookError("net") from err
 
+    async def _ask_water(self, tool: str, **what: str) -> dict[str, Any]:
+        """Spørg Vandrapport.dk. Tomt, hvis adressen ikke findes."""
+        try:
+            async with async_get_clientsession(self.hass).post(
+                water.API,
+                json=water.ask(tool, **what),
+                headers={
+                    "User-Agent": self.agent,
+                    "Accept": "application/json, text/event-stream",
+                },
+                timeout=aiohttp.ClientTimeout(total=40),
+            ) as answer:
+                if answer.status == 429:
+                    raise BookError("busy")
+                if answer.status != 200:
+                    raise BookError("net")
+                return water.answer(await answer.text())
+        except BookError:
+            raise
+        except (aiohttp.ClientError, TimeoutError, ValueError) as err:
+            raise BookError("net") from err
+
+    async def water_price(self, address: str | None) -> dict[str, Any]:
+        """Vandprisen på den valgte adresse eller på hjemmets sted i Home Assistant."""
+        if address and not danish.UUID.match(address):
+            raise BookError("invalid")
+        if not address:
+            place = self.hass.config.latitude, self.hass.config.longitude
+            if not danish.inside(*place):
+                raise BookError("home")
+            # Rundet til ca. 100 meter. Naboen får vand fra det samme værk
+            lat, lon = (round(x, 3) for x in place)
+            ask = {"lat": lat, "lon": lon, "zoom": 18, "format": "jsonv2"}
+            text = water.house(await self._get(water.NEAR, **ask))
+            hits = await self._ask_water("find_address", text=text) if text else {}
+            if not (address := water.first(hits)):
+                raise BookError("home")
+        found = water.prices(await self._ask_water("address_report", id=address))
+        if not found["prices"]:
+            raise BookError("noprice")
+        return {**found, "id": found["id"] or address}
+
+    async def _follow_water(self) -> None:
+        """Slå vandprisen op igen en gang om ugen, og sig til, når den er ændret."""
+        if self.now < self._water_at:
+            return
+        self._water_at = self.now + timedelta(days=7, hours=random.random() * 12)
+        for ident, old in [(f["id"], f.get("source")) for f in self.book.settings["flows"]]:
+            if not old:
+                continue
+            try:
+                found = await self.water_price(old["id"])
+            except BookError as err:
+                if str(err) != "noprice":  # nettet er nede, så der prøves igen i morgen
+                    self._water_at = self.now + timedelta(days=1, hours=random.random())
+                _LOGGER.debug("Vandprisen kunne ikke hentes: %s", err)
+                continue
+            new = next(
+                (
+                    p
+                    for p in found["prices"]
+                    if (p["name"], p["area"]) == (old["name"], old["area"])
+                ),
+                None,
+            )
+            flow = next((f for f in self.book.settings["flows"] if f["id"] == ident), None)
+            if not new or not flow or flow.get("source") != old:  # den kan være rettet imens
+                continue
+            if (new["price"], new["fee"]) == (old["price"], old["fee"]):
+                continue
+            # Et fast beløb for spildevand kan være lagt oveni, så kun ændringen kommer med
+            fee = max(0.0, round((flow["fee"] or 0) + new["fee"] - old["fee"], 2))
+            source = {**old, "price": new["price"], "fee": new["fee"]}
+            flow.update(price=new["price"], fee=fee, source=source)
+            await self.changed()
+            text = self.say(
+                "water_new_text",
+                name=new["name"],
+                old=self.money(old["price"]),
+                new=self.money(new["price"]),
+                fee=self.money(new["fee"]),
+            )
+            await self._push(self.say("water_new"), text, f"wattmate-water-{ident}")
+
     async def _deal_prices(self, deal: dict[str, Any]) -> Any:
         """Priserne fra midnat og så langt frem, som de kendes."""
         midnight = self.now.astimezone(self.zone).replace(hour=0, minute=0, second=0, microsecond=0)
@@ -1176,9 +1273,23 @@ class WattMate:
         self._night = local.date()
         try:
             found = await running_water(self.usage, self.book.settings, local)
+            big = await big_days(self.usage, self.book.settings, local)
         except Exception:  # statistikken må ikke kunne vælte os
             _LOGGER.warning("Nattens vand kunne ikke læses", exc_info=True)
             return
+        today = local.date().isoformat()
+        if big and self.book.big != today:  # heller ikke igen efter en genstart
+            self.book.big = today
+            await self.changed()
+        else:
+            big = []
+        for entity, name, kind, *amounts in big:
+            used, usual = (
+                self.say("litres", n=round(n * 1000)) if kind == "water" else f"{round(n)} kWh"
+                for n in amounts
+            )
+            text = self.say("big_text", name=name, used=used, usual=usual)
+            await self._push(self.say("big"), text, f"wattmate-big-{entity}")
         before = json.dumps(self.book.leaks)
         for entity in list(self.book.leaks):
             if entity not in found:  # der bliver ikke set efter den mere
@@ -1550,6 +1661,7 @@ class WattMate:
         await self._battery(local)
         if local.minute % 15 == 1:  # lige efter nye priser
             await self._free(local)
+        await self._follow_water()
 
     async def _tip(self, key: str, name: str, end: datetime) -> None:
         clock = f"{end.astimezone(self.zone):%H:%M}"
@@ -1846,12 +1958,13 @@ class WattMate:
         """Sig på telefonen, hvad der skete, når starten ikke kom fra skærmen."""
         machine = self.book.machine(key)
         program = program or machine["program"] or self._startable(key)[1]["program"] or ""
+        shape = self.book.usual(key, program)["shape"]
         text = {"program": await appliance.program_name(self.hass, program)}
         if answer["start"] is None:
             title, message = self.say("auto", name=machine["name"]), self.say("began", **text)
         else:
             start = datetime.fromisoformat(answer["start"])
-            cost = self.prices.cost(start, self.book.usual(key, program)["shape"])
+            cost = self.prices.cost(start, shape)
             text["start"] = f"{start.astimezone(self.zone):%H:%M}"
             title = self.say("waits", name=machine["name"])
             if cost is None:

@@ -460,8 +460,14 @@ async def test_vandet_loeber_hele_natten(hass, entry, freezer) -> None:
         await mate._water(mate.now)
         await hass.async_block_till_done()
 
+    async def big(usage, settings, now):
+        return [("sensor.vand", "Vandmåler", "water", 0.9, 0.31)] if now.day == 29 else []
+
     answer = 61.4
-    with patch("custom_components.wattmate.coordinator.running_water", night):
+    with (
+        patch("custom_components.wattmate.coordinator.running_water", night),
+        patch("custom_components.wattmate.coordinator.big_days", big),
+    ):
         for clock in ("20T06:09", "20T06:10", "20T06:11", "20T13:00", "21T12:00", "21T09:00"):
             await at(clock)
         assert len(calls) == 2 and len(sent) == 1
@@ -485,8 +491,15 @@ async def test_vandet_loeber_hele_natten(hass, entry, freezer) -> None:
         assert mate.book.leaks["sensor.vand"]["litres"] == 90
         mate.book.set_settings({"flows": []})  # måleren er fjernet
         assert mate.book.leaks == {}
+        count = len(sent)
+        await at("29T07:00")
+        text = "Vandmåler: 900 liter i går. Normalt er det 310 liter om dagen."
+        assert sent[-1].data["message"] == text and len(sent) == count + 1
+        mate._night = None  # Home Assistant blev genstartet
+        await at("29T07:05")
+        assert len(sent) == count + 1
     with patch("custom_components.wattmate.coordinator.running_water", side_effect=OSError):
-        await at("28T07:00")  # statistikken må ikke vælte resten
+        await at("30T07:00")  # statistikken må ikke vælte resten
 
 
 async def test_en_start_der_fejler_bliver_sagt(hass, entry) -> None:
