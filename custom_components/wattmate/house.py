@@ -31,7 +31,7 @@ def watts(state: State | None) -> float | None:
 def meters(hass: HomeAssistant) -> list[dict[str, str]]:
     """Alle målere af watt, til listen i indstillingerne."""
     rows = [
-        {"id": s.entity_id, "name": s.name}
+        {"id": s.entity_id, "name": str(s.name)}
         for s in hass.states.async_all("sensor")
         if str(s.attributes.get("unit_of_measurement")) in UNITS
         and s.attributes.get("device_class", "power") == "power"

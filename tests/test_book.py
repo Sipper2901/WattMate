@@ -224,3 +224,25 @@ def test_maaneden_foelger_uret_derhjemme() -> None:
     run = {"start": "2026-12-31T23:30:00+00:00", "cost": 1.0, "usual": 3.0, "measured": True}
     book._save(run, 1)
     assert book.saved == {"2027-01": [2.0, 0.0]}
+
+
+@pytest.mark.parametrize(
+    ("start", "end"),
+    [("0001-01-01T00:00:00+14:00", "2026-12-28T10:00:00+00:00"),
+     ("2026-12-28T10:00:00+00:00", "9999-12-31T23:00:00+00:00"),
+     ("2020-12-28T10:00:00+00:00", "2026-12-28T10:00:00+00:00")],
+)  # fmt: skip
+def test_en_umulig_koersel_i_en_backup(start, end) -> None:
+    """En kørsel på tusind år bliver til så mange kvarterer, at hukommelsen løber tør."""
+    book = Book(zone=DK)
+    key = book.save_machine({"name": "Vask", "hours": 1, "kwh": 1})
+    run = {"id": "a" * 12, "machine": key, "name": "Vask", "kind": "washer", "kwh": 1, "cost": 1,
+           "usual": 1, "measured": False, "program": "x.eco", "timed": True}  # fmt: skip
+    data = book.dump()
+    data["runs"] = [
+        {**run, "start": "2026-12-28T10:00:00+00:00", "end": "2026-12-28T12:00:00+00:00"}
+    ]
+    assert len(Book.restore(data, DK).runs) == 1
+    data["runs"] = [{**run, "start": start, "end": end}]
+    with pytest.raises(BookError, match="backup"):
+        Book.restore(data, DK)

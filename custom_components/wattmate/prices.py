@@ -42,7 +42,8 @@ def _time(value: Any, zone: tzinfo) -> datetime | None:
             value = datetime.fromisoformat(value)
         except ValueError:
             return None
-    if not isinstance(value, datetime):
+    # Nogle sensorer skriver år 1 eller 9999, når de ikke ved det
+    if not isinstance(value, datetime) or not 2000 < value.year < 2100:
         return None
     return (value if value.tzinfo else value.replace(tzinfo=zone)).astimezone(UTC)
 

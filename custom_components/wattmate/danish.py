@@ -141,7 +141,10 @@ def prices(data: Any) -> tuple[dict[datetime, float], dict[datetime, dict[str, f
             continue
         if not math.isfinite(price) or row.get("forecast"):
             continue
-        start = start.astimezone(UTC)
+        try:
+            start = start.astimezone(UTC)
+        except OverflowError:
+            continue
         for i in range(4 if row.get("resolution") == "1h" else 1):
             slots[start + QUARTER * i] = float(price)
             parts[start + QUARTER * i] = part

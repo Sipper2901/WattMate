@@ -1032,7 +1032,7 @@ class WattMate:
         for state in self.hass.states.async_all(("sensor", "binary_sensor", "event")):
             unit = str(state.attributes.get("unit_of_measurement") or "")
             if (not unit or "/" in unit) and len(self._from(state.entity_id)) >= 8:
-                found.append({"id": state.entity_id, "name": state.name})
+                found.append({"id": state.entity_id, "name": str(state.name)})
         for entry in self.hass.config_entries.async_loaded_entries("nordpool"):
             for area in entry.data.get("areas") or []:
                 name = f"Nord Pool {area}"
@@ -1086,7 +1086,7 @@ class WattMate:
         state = self.hass.states.get(entity)
         if state is None:  # lige efter en genstart. En tæller må ikke miste sin sidste stand
             return None, True
-        unit = state.attributes.get("unit_of_measurement")
+        unit = str(state.attributes.get("unit_of_measurement"))
         total = unit in ENERGY
         try:
             value = float(state.state)

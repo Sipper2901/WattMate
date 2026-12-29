@@ -115,7 +115,7 @@ type Action = Callable[[WattMate, dict[str, Any]], Awaitable[Any]]
 
 def _when(value: Any) -> datetime:
     when = dt_util.parse_datetime(str(value))
-    if when is None:
+    if when is None or not 2000 < when.year < 2100:
         raise BookError("time")
     return dt_util.as_utc(when)
 

@@ -144,7 +144,7 @@ def candidates(hass: HomeAssistant, used: Iterable[str]) -> list[dict[str, Any]]
         key = device_of(state.entity_id)
         device = devices.async_get(key) if key else None
         name = (device.name_by_user or device.name) if device else None
-        row = {"id": state.entity_id, "name": state.name, "device": name or "", "best": False}
+        row = {"id": state.entity_id, "name": str(state.name), "device": name or "", "best": False}
         rows.append(row)
         if key and key not in taken:
             try:
@@ -307,7 +307,7 @@ async def overview(
     rows = []
     for meter in meters:
         state = hass.states.get(meter["id"])
-        name = meter["name"] or (state.name if state else meter["id"])
+        name = meter["name"] or (str(state.name) if state else meter["id"])
         rows.append({**meter, "name": name, **summary(found.get(meter["id"], {}), prices, now)})
     return {
         "house": summary(whole, prices, now) if grid else None,
