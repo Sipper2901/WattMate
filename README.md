@@ -80,6 +80,7 @@ Har din sensor kun den rå pris, så skriv moms, tillæg og nettarif under *Moms
 - En maskine tæller som i gang over 10 watt og som færdig, når den ikke har brugt noget i nogle minutter. Begge dele kan ændres.
 - Efter første målte kørsel bruger WattMate maskinens eget forbrug, også hvornår i kørslen den bruger mest.
 
+- Øverst på siden *Forbrug* står **regningen**: strømmen indtil nu, et skøn for hele måneden og sidste måned. Elaftalens abonnement er med, og netselskabets kan skrives under tandhjulet. Med *Sammenlign elaftaler* ser du, hvad de billigste aftaler med timepris ville koste med jeres forbrug.
 - Siden *Forbrug* bruger Home Assistants egen statistik. Enhederne fra energi-overblikket er med fra start, og resten føjes til med *Tilføj enhed*. Tallene går kun så langt tilbage, som Home Assistant har målt.
 
 ## Handlinger

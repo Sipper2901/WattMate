@@ -3,7 +3,7 @@ import { dress, lookCss, lookOf, lookTitle, on, openLook, wear } from "./look.js
 import { hubTitle, openHub } from "./hub.js";
 import { DESIGNS, LEVELS, PRICE_CSS, SHADES, daysView, priceView } from "./price.js";
 import { KINDS, TEXT, say } from "./text.js";
-import { USAGE_CSS, usageAdd, usageForm, usageView } from "./usage.js";
+import { USAGE_CSS, compareForm, usageAdd, usageForm, usageView } from "./usage.js";
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const PARTS = ["🌙", "🌅", "☕", "☀️", "🌆"]; // nat, morgen, formiddag, eftermiddag, aften
@@ -869,7 +869,7 @@ class WattMatePanel extends Base {
   /** Er aftalen væk fra listen, eller er der nye tariffer? */
   dealNews() {
     const { gone, change } = this.data;
-    const lost = gone ? `<div class="best"><b>⚠️ ${this.t("dealGone")}</b><br>${this.t("dealGoneHint")}${this.admin ? `<div class="acts"><button class="btn go" data-act="deal">${this.t("changeDeal")}</button></div>` : ""}</div>` : "";
+    const lost = gone ? `<div class="best"><b>⚠️ ${this.t("dealGone")}</b><br>${this.t("dealGoneHint")}${this.admin ? `<div class="acts"><button class="btn go" data-act="deals">${this.t("showSame")}</button><button class="btn" data-act="deal">${this.t("changeDeal")}</button></div>` : ""}</div>` : "";
     if (!change) return lost;
     const day = new Date(`${change.day}T12:00:00`).toLocaleDateString(this._hass.language || "en", { day: "numeric", month: "long" });
     const ore = (n) => this.num(n * 100, 1);
@@ -917,6 +917,7 @@ class WattMatePanel extends Base {
     else if (act === "test") this.test(el);
     else if (act === "backup") this.backup();
     else if (act === "deal") this.dealForm();
+    else if (act === "deals") compareForm(this);
     else if (act === "find-address") this.findAddress(el);
     else if (act === "address") this.useAddress(id, el);
     else if (act === "export") this.download("/api/wattmate/backup");
@@ -1131,6 +1132,7 @@ class WattMatePanel extends Base {
         <h3>${this.t("tariffs")}</h3><div id="tariffs">${s.tariffs.map((t) => this.tariff(t)).join("")}</div><button class="btn" type="button" data-act="add-tariff" style="margin-top:8px">＋ ${this.t("addTariff")}</button></details>
       <label>${this.t("house")}<select name="house">${this.options([["", say(this.lang, "houseAuto")], ["-", say(this.lang, "houseNo")], ...meters], s.house)}</select></label><small>${this.t("houseHint")}</small>
       <label>🔌 ${this.t("limit")}<select name="limit">${this.options([["0", say(this.lang, "noLimit")], ...[...new Set([3.7, 6, 11, 17, s.limit || 6])].sort((a, b) => a - b).map((n) => [String(n), `${this.num(n)} kW`])], String(s.limit || 0))}</select></label><small>${this.t("limitHint")}</small>
+      ${this.field("fees", s.fees ? this.plain(s.fees) : "", 'inputmode="decimal"')}<small>${this.t("feesHint")}</small>
       ${this.data.solar || !s.solar ? `<h3>☀️ ${this.t("sunTitle")}</h3><input type="hidden" name="has_sun" value="1"><label class="check"><input type="checkbox" name="solar" ${s.solar ? "checked" : ""}>${this.t("solar")}</label><div class="two">${this.field("base", this.plain(s.base, 0), 'inputmode="numeric"')}${this.field("sell", this.plain(s.sell, 4), 'inputmode="decimal"')}</div><small>${this.t("sunHint")}</small>` : ""}
       <label class="check"><input type="checkbox" name="voice" ${s.voice ? "checked" : ""}>${this.t("voice")}</label><small>${this.t("voiceHint")}</small>
       <h3>${this.t("phones")}</h3>${phones.map((p) => `<label class="check"><input type="checkbox" name="phone" value="${esc(p)}" ${s.phones.includes(p) ? "checked" : ""}>${esc(p.replace("mobile_app_", "").replaceAll("_", " "))}</label>`).join("") || `<p class="sub">${this.t("noPhones")}</p>`}
@@ -1258,7 +1260,7 @@ class WattMatePanel extends Base {
   saveSettings(data) {
     const all = (name) => data.getAll(name);
     const tariffs = all("t_from").map((from, i) => ({ from, to: all("t_to")[i], price: all("t_price")[i], season: all("t_season")[i] }));
-    return this.do("settings", { settings: { price: data.get("price"), tomorrow: data.get("tomorrow"), vat: data.get("vat"), extra: data.get("extra"), tariffs, phones: all("phone"), morning: data.get("morning"), house: data.get("house"), limit: data.get("limit"), voice: data.has("voice"), ...(data.has("has_sun") && { solar: data.has("solar"), base: data.get("base"), sell: data.get("sell") }) } });
+    return this.do("settings", { settings: { price: data.get("price"), tomorrow: data.get("tomorrow"), vat: data.get("vat"), extra: data.get("extra"), tariffs, phones: all("phone"), morning: data.get("morning"), house: data.get("house"), limit: data.get("limit"), fees: data.get("fees"), voice: data.has("voice"), ...(data.has("has_sun") && { solar: data.has("solar"), base: data.get("base"), sell: data.get("sell") }) } });
   }
 
   /** Testen gemmer først, så den går til de telefoner, der er sat hak ved. */

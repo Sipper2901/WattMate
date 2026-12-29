@@ -20,5 +20,29 @@
         }
       }
     }
-  ]
+  ],
+  "after": {
+    "send": [
+      {
+        "type": "wattmate/do",
+        "action": "settings",
+        "data": {
+          "settings": {
+            "price": "sensor.findes_ikke"
+          }
+        }
+      },
+      {
+        "type": "wattmate/do",
+        "action": "machine",
+        "data": {
+          "machine": {
+            "name": "Genstartet",
+            "kind": "dryer"
+          }
+        }
+      }
+    ],
+    "see": "Genstartet"
+  }
 }

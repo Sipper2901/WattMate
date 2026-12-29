@@ -44,6 +44,27 @@ def test_kwh_og_penge() -> None:
     assert half["cost"] == 50 and half["missing"] == 50
 
 
+def test_regningen() -> None:
+    now = datetime(2026, 4, 11, tzinfo=ZONE)  # ti hele dage inde i måneden
+    used = {now.timestamp() - 3600 * i: 1.0 for i in range(1, 24 * 90)}
+    row = usage.bill(used, dict.fromkeys(used, 2.0), 50, now)
+    assert row["month"] == "2026-04" and row["now"]["kwh"] == 240 and row["now"]["cost"] == 480
+    assert row["about"] == {"kwh": 720, "cost": 1440, "sum": 1490}
+    assert row["last"]["kwh"] == 743 and row["last"]["sum"] == 743 * 2 + 50  # sommertid i marts
+    # Målt fra den 6.: begyndelsen af måneden bliver også gættet, og sidste måned er der ikke
+    short = {h: k for h, k in used.items() if h >= now.timestamp() - 5 * 86400}
+    row = usage.bill(short, dict.fromkeys(short, 2.0), 0, now)
+    assert row["now"]["kwh"] == 120 and row["about"]["kwh"] == 720 and row["last"] is None
+    # Mangler prisen for noget, tæller det med gennemsnittet
+    row = usage.bill(used, {h: 2.0 for h in used if h % 7200 == 0}, 0, now)
+    assert row["about"]["cost"] == 1440 and row["now"]["missing"] == 120
+    # For lidt at gætte ud fra, ingen priser og ingen tal
+    few = {h: k for h, k in used.items() if h >= now.timestamp() - 86400}
+    assert usage.bill(few, dict.fromkeys(few, 2.0), 0, now)["about"] is None
+    assert usage.bill(used, {}, 0, now)["about"] is None
+    assert usage.bill({}, {}, 0, now) is None
+
+
 def test_pris_fra_foer_wattmate() -> None:
     slots = {datetime.fromtimestamp(7200 + 900 * i, UTC): 1.0 + i for i in range(4)}
     found = usage.past_prices(
@@ -75,6 +96,8 @@ async def test_siden_med_forbrug(hass, entry, hass_ws_client) -> None:  # noqa: 
     with patch.object(usage, "energy_overview", energy), patch.object(usage.Usage, "hours", read):
         found = (await ask(ws, "usage"))["result"]
         assert found["house"]["periods"]["week"]["kwh"] == 48
+        assert found["bill"]["fees"] == 0 and found["bill"]["about"] is None
+        assert (await ask(ws, "compare"))["error"]["code"] == "deal"
         assert [(m["name"], m["show"]) for m in found["meters"]] == [("Ovn", True)]
         assert {m["id"] for m in found["other"]} == {"sensor.plug_energy", "sensor.plug_power"}
         chosen = {

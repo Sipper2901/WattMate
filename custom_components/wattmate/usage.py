@@ -20,6 +20,7 @@ from .book import EACH, PERIODS
 from .const import DOMAIN
 
 HOUR = 3600
+GUESS_FROM = 3 * 24 * HOUR  # så længe skal der være målt, før resten af måneden bliver gættet
 ENERGY, POWER = ("Wh", "kWh", "MWh"), ("W", "kW", "MW")
 UNITS = {"energy": "kWh", "power": "kW"}
 ROLLING = {"day": 1, "week": 7, "month": 30}  # dage
@@ -45,12 +46,14 @@ def starts(now: datetime) -> dict[str, float]:
     return out
 
 
-def total(hours: Hours, prices: Mapping[float, float], start: float) -> dict[str, float | None]:
-    """kWh og penge fra et tidspunkt til nu. missing = kWh, hvor prisen ikke kendes."""
+def total(
+    hours: Hours, prices: Mapping[float, float], start: float, end: float = float("inf")
+) -> dict[str, Any]:
+    """kWh og penge fra start til end. missing = kWh, hvor prisen ikke kendes."""
     kwh = cost = missing = 0.0
     for hour, used in hours.items():
         part = min(1.0, (hour + HOUR - start) / HOUR)  # den første time er kun delvis med
-        if part <= 0:
+        if part <= 0 or hour >= end:
             continue
         kwh += used * part
         price = prices.get(hour)
@@ -81,6 +84,46 @@ def summary(hours: Hours, prices: Mapping[float, float], now: datetime) -> dict[
             for key in PERIODS
         },
     }
+
+
+def bill(
+    hours: Hours, prices: Mapping[float, float], fees: float, now: datetime
+) -> dict[str, Any] | None:
+    """Regningen for denne måned: indtil nu, et skøn for hele måneden, og sidste måned.
+
+    Skønnet bruger de seneste 28 dages forbrug pr. time og gennemsnitlige pris."""
+    if not hours:
+        return None
+    first = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    before = (first - timedelta(days=1)).replace(day=1)
+    after = (first + timedelta(days=32)).replace(day=1)
+    data, at = min(hours), now.timestamp()
+    out: dict[str, Any] = {
+        "month": f"{first:%Y-%m}",
+        "fees": round(fees, 2),
+        "now": total(hours, prices, first.timestamp()),
+        "about": None,
+        "last": None,
+    }
+    if data <= before.timestamp() + HOUR:
+        last = total(hours, prices, before.timestamp(), first.timestamp())
+        if last["cost"] is not None:
+            out["last"] = {**last, "sum": round(last["cost"] + fees, 2)}
+    begin = max(data, at - 28 * 24 * HOUR)
+    recent = total(hours, prices, begin)
+    if at - begin < GUESS_FROM or recent["cost"] is None or recent["kwh"] <= 0:
+        return out
+    price = recent["cost"] / (recent["kwh"] - recent["missing"])
+    # Resten af måneden, og dens begyndelse, hvis der ikke er målt fra den 1.
+    unknown = after.timestamp() - at + max(0.0, data - first.timestamp())
+    more = recent["kwh"] / (at - begin) * unknown
+    cost = (out["now"]["cost"] or 0) + (out["now"]["missing"] + more) * price
+    out["about"] = {
+        "kwh": round(out["now"]["kwh"] + more, 3),
+        "cost": round(cost, 2),
+        "sum": round(cost + fees, 2),
+    }
+    return out
 
 
 @callback
@@ -248,6 +291,7 @@ async def overview(
     settings: Mapping[str, Any],
     house: str,
     slots: Mapping[datetime, float],
+    fees: float,
     now: datetime,
 ) -> dict[str, Any]:
     """Alt til siden med forbrug. Også det, der er slået fra, så det er klar med det samme."""
@@ -267,6 +311,7 @@ async def overview(
         rows.append({**meter, "name": name, **summary(found.get(meter["id"], {}), prices, now)})
     return {
         "house": summary(whole, prices, now) if grid else None,
+        "bill": bill(whole, prices, fees, now),
         "meters": sorted(rows, key=lambda r: -r["periods"]["month"]["kwh"]),
         "other": candidates(hass, [*grid, *(m["id"] for m in meters)]),
         "periods": {"house": settings["periods_house"], "each": settings["periods_each"]},

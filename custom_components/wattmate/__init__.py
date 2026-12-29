@@ -224,6 +224,10 @@ async def _firms(mate: WattMate, data: dict[str, Any]) -> Any:
     return await mate.firms(data["area"])
 
 
+async def _compare(mate: WattMate, data: dict[str, Any]) -> Any:
+    return await mate.compare_deals()
+
+
 async def _deal(mate: WattMate, data: dict[str, Any]) -> None:
     await mate.use_deal(data)
 
@@ -257,6 +261,7 @@ ACTIONS: dict[str, Action] = {
     "grids": _grids,
     "address": _address,
     "firms": _firms,
+    "compare": _compare,
     "deal": _deal,
     "sources": _sources,
     "test": _test,
@@ -269,6 +274,7 @@ ADMIN = (
     "grids",
     "address",
     "firms",
+    "compare",
     "deal",
 )  # her vælges det, der kan tændes
 
