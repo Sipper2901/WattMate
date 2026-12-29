@@ -28,7 +28,7 @@ from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
 from homeassistant.util import dt as dt_util
 
-from . import house, hub
+from . import house, hub, mates
 from .book import Book, BookError, clock, flat
 from .const import BACKUP, DOMAIN, PANEL_URL, SIGNAL, STATIC_URL
 from .coordinator import WattMate, WattMateEntry
@@ -105,7 +105,7 @@ def ws_subscribe(
         if mate := _mate(hass):
             connection.send_message(websocket_api.event_message(msg["id"], mate.public()))
 
-    connection.subscriptions[msg["id"]] = async_dispatcher_connect(hass, SIGNAL, send)
+    mates.watch(connection, msg["id"], async_dispatcher_connect(hass, SIGNAL, send))
     connection.send_result(msg["id"])
     send()
 
@@ -297,7 +297,11 @@ async def ws_do(
         connection.send_error(msg["id"], "admin", "Only administrators can change this")
         return
     try:
-        result = await ACTIONS[msg["action"]](mate, msg["data"])
+        work = ACTIONS[msg["action"]](mate, msg["data"])
+        if msg["action"].startswith("remove_"):
+            result = await mate.regrets.run(work, whole=True)
+        else:
+            result = await work
     except BookError as err:
         connection.send_error(msg["id"], str(err), str(err))
     except (KeyError, TypeError, ValueError, AttributeError):

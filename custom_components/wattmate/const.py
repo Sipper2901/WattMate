@@ -8,6 +8,7 @@ STORAGE_VERSION = 1
 SIGNAL = f"{DOMAIN}_changed"
 EVENT_DONE = f"{DOMAIN}_run_done"
 STARTED = "WATTMATE_STARTED:"
+EVENT_BATTERY = f"{DOMAIN}_battery"
 EVENT_ODD = f"{DOMAIN}_using_more"
 FLOWS = ("water", "heat")  # det, der ikke er strøm, på siden med forbrug
 BACKUP = 1  # udgaven af indholdet i en backup

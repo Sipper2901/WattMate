@@ -90,6 +90,8 @@ SETTINGS: dict[str, Any] = {
     "periods_house": list(PERIODS), "periods_each": ["day", "week", "month"],
     "flows": [],  # vand og varme: {"id", "kind", "name", "show", "price", "night"}
     "green": "",  # hvad der er den bedste tid: "" = billigst, "mix" = begge dele, "green" = CO₂
+    "free": True, "free_to": None,  # sig til, når prisen er under så meget. None = appens grænse
+    "battery": None,  # husbatteriet: {"size", "power", "loss", "keep", "wear", "sensor"}
     "colors": [],  # egne farver til billig, mellem og dyr. Tom = appens
 }  # fmt: skip
 LATE = timedelta(minutes=30)  # er en plan mere forsinket, starter den ikke af sig selv
@@ -259,6 +261,19 @@ def _pair(quiet: list[int] | None) -> tuple[int, int] | None:
     return (quiet[0], quiet[1]) if quiet else None
 
 
+def _battery(raw: Any) -> dict[str, Any] | None:
+    """Uden en størrelse er der ikke noget batteri."""
+    size = _number((raw or {}).get("size"), 0, 200)
+    if not size:
+        return None
+    row = {"size": size, "power": _number(raw.get("power"), 0.1, 100) or round(size / 3, 1)}
+    for name, top, usual in (("loss", 50, 10.0), ("keep", 90, 10.0), ("wear", 20, 0.0)):
+        value = _number(raw.get(name), 0, top)
+        row[name] = usual if value is None else value
+    row["sensor"] = _text(raw.get("sensor"), 255)
+    return row
+
+
 def _hours(run: Mapping[str, Any]) -> float:
     time = datetime.fromisoformat(run["end"]) - datetime.fromisoformat(run["start"])
     return time / timedelta(hours=1)
@@ -286,6 +301,7 @@ class Book:
         if "saved" not in data:
             for run in self.runs:
                 self._save(run, 1)
+        self.free = str(data.get("free") or "")  # slutningen af den, der er sagt til om
         self.levels: dict[str, float] = {}  # bilens batteri lige nu i procent. Gemmes ikke
         for key, machine in self.machines.items():
             for name, empty in (
@@ -326,6 +342,7 @@ class Book:
             "paused": self.paused,
             "news": self.news,
             "leaks": self.leaks,
+            "free": self.free,
         }
 
     # --- backup ----------------------------------------------------------------------------
@@ -924,13 +941,15 @@ class Book:
             new["extra"] = _number(raw["extra"], -100, 100) or 0.0
         if "vat" in raw:
             new["vat"] = _number(raw["vat"], 0, 100) or 0.0
-        for name in ("voice", "solar"):
+        for name in ("voice", "solar", "free"):
             if name in raw:
                 new[name] = raw[name] is True
         for name, top in (("sell", 100), ("base", 20_000), ("limit", 100), ("fees", 10_000)):
             if name in raw:
                 new[name] = _number(raw[name], 0, top) or 0.0
-        for name in ("cheap_to", "dear_from"):
+        if "battery" in raw:
+            new["battery"] = _battery(raw["battery"])
+        for name in ("cheap_to", "dear_from", "free_to"):
             if name in raw:
                 new[name] = _number(raw[name], -100, 100)
         if None not in (new["cheap_to"], new["dear_from"]) and new["cheap_to"] >= new["dear_from"]:

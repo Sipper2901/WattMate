@@ -117,6 +117,13 @@ export const flowsForm = (app) => {
   };
 };
 
+/** Det, der trækker strøm hele døgnet, og hvad det koster om året. */
+const hiddenView = (app, found) => {
+  if (!found) return "";
+  const line = (icon, name, r) => (r ? `<tr><td>${icon} ${name}</td><td>${esc(app.num(r.watts, r.watts < 10 ? 1 : 0))} W</td><td><b>${r.cost === null ? `${kwh(app, r.kwh)}` : app.t("h_year", { cost: app.money(r.cost) })}</b></td></tr>` : "");
+  return `<h2>👻 ${app.t("h_title")}</h2><div class="eat"><table>${line("🏠", app.t("h_house"), found.house)}${found.rows.map((r) => line("🔌", esc(r.name), r)).join("")}${line("❔", app.t("h_rest"), found.rest)}</table><small>${app.t("h_hint")}</small></div>`;
+};
+
 export const usageView = (app) => {
   const data = app.usage;
   if (!data) return `<div class="empty">${app.t(app.usageFailed ? "e_failed" : "loading")}</div>`;
@@ -124,7 +131,7 @@ export const usageView = (app) => {
   const button = (key, icon, act, go = "") => (app.admin ? `<button class="btn ${go}" data-act="${act}">${icon} ${app.t(key)}</button>` : "");
   return `${bill(app, data.bill)}${data.periods.house.length ? `<h2>${app.t("u_house")}</h2>${house(app, data)}` : ""}
     ${data.periods.each.length ? `<h2>${app.t("u_each")}</h2>${rows.map((m) => meter(app, m, data.periods.each)).join("") || `<div class="empty">${app.t("u_none")}</div>`}` : ""}
-    <div class="acts">${button("u_add", "＋", "usage-add", "go")}${button("u_choose", "⚙️", "usage-choose")}</div>${flowsView(app, data)}`;
+    <div class="acts">${button("u_add", "＋", "usage-add", "go")}${button("u_choose", "⚙️", "usage-choose")}</div>${hiddenView(app, data.hidden)}${flowsView(app, data)}`;
 };
 
 /** Vælg, hvad der bliver vist. Alt bliver talt med, uanset om det er slået til. */

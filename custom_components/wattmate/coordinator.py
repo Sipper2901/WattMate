@@ -22,11 +22,12 @@ from homeassistant.helpers.event import async_track_state_change_event, async_tr
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from . import appliance, copies, danish, house, hub, mates, post, problems
+from . import appliance, battery, copies, danish, house, hub, mates, post, problems
 from .book import AHEAD, APPLIANCE, Book, BookError, flat
 from .const import (
     BACKUP,
     DOMAIN,
+    EVENT_BATTERY,
     EVENT_DONE,
     EVENT_ODD,
     PANEL_URL,
@@ -38,7 +39,8 @@ from .const import (
 from .prices import QUARTER, Prices, floor, read
 from .sheet import LIKELY, MAKERS, clean, fetch
 from .speak import Speak
-from .usage import Usage, overview, running_water
+from .undo import Undo
+from .usage import Usage, house_day, overview, running_water
 
 _LOGGER = logging.getLogger(__name__)
 NORDPOOL = "nordpool:"  # Home Assistants egen Nord Pool har ingen liste i sensoren
@@ -49,6 +51,12 @@ USUAL = 4000 / 12  # kWh om måneden i et almindeligt hus, hvis ens eget forbrug
 POWER_UP = 5  # sekunder, fra maskinen tændes, til den tager imod et program
 ANSWER, TICK = 30, 1  # så mange gange, og med så mange sekunder imellem, bliver den spurgt
 SAY = {
+    "free": ("Strømmen er næsten gratis", "Power is almost free"),
+    "free_below": ("Strømmen koster under 0 kr.", "Power costs less than nothing"),
+    "free_row": ("{day} {time}: ned til {low} pr. kWh", "{day} {time}: down to {low} per kWh"),
+    "free_today": ("I dag", "Today"),
+    "free_tomorrow": ("I morgen", "Tomorrow"),
+    "free_use": ("Et godt tidspunkt til {names}.", "A good time for {names}."),
     "backup": ("{machines} maskiner og {runs} kørsler", "{machines} machines and {runs} runs"),
     "start": ("Start {name} nu", "Start {name} now"),
     "auto": ("{name} er startet", "{name} has started"),
@@ -272,6 +280,10 @@ class WattMate:
         self._energy = ""  # husets måler fra Home Assistants energi-overblik
         self._stop_watch: CALLBACK_TYPE | None = None
         self.usage = Usage(hass)
+        self.regrets = Undo(lambda: self.book, ("machines", "runs", "saved"))
+        self.battery: dict[str, Any] | None = None  # planen for husbatteriet
+        self._doing = ""  # det, batteriet sidst blev bedt om
+        self._usual: tuple[date, dict[int, float]] | None = None  # husets forbrug på en dag
         self._sheets: dict[str, datetime] = {}  # hvornår modellens datablad må søges igen
         self._starting: set[str] = set()  # maskiner, der er ved at blive sat i gang
 
@@ -306,6 +318,9 @@ class WattMate:
         data = self.book.public(self.prices, self.now, self.zone)
         data["mates"] = mates.apps(self.hass, DOMAIN)
         data["house"] = self.house
+        data["battery"] = self.battery
+        data["free"] = self.free_times()
+        data["free_to"] = self.free_to
         data["grid"] = self.grid  # kun i Danmark kan den grønneste tid vælges
         chosen = self.book.settings["house"]
         data["guess"] = "" if chosen or data["house"] else house.guess(self.hass)
@@ -486,9 +501,11 @@ class WattMate:
 
     async def changed(self) -> None:
         """Gem, og fortæl det til skærme og enheder."""
+        self.regrets.seal()
         self.watch()
         self.read_prices()
         self.read_levels()
+        self.plan_battery()
         self.speak.listen()
         await self.store.async_save(self.book.dump())
         self.tell()
@@ -550,6 +567,9 @@ class WattMate:
                 party=self.party,
                 backup=self.save_backup,
                 look_backup=self.look_backup,
+                find=self.find,
+                week=self.week,
+                undo=self.undo,
                 use_backup=self.use_backup,
             )
         )
@@ -623,6 +643,47 @@ class WattMate:
                 }
             )
         return rows
+
+    def find(self) -> list[dict[str, Any]]:
+        """Alt, man kan søge i fra ✨-menuen."""
+        url, zone = f"/{PANEL_URL}", self.zone
+        rows = [
+            {"icon": ICONS.get(m["kind"], "⚡"), "text": m["name"], "url": url}
+            for m in self.book.machines.values()
+        ]
+        rows += [{"icon": "🔌", "text": m["name"], "url": url} for m in self.book.settings["meters"]
+                 if m["name"]]  # fmt: skip
+        for run in reversed(self.book.runs):
+            start = datetime.fromisoformat(run["start"]).astimezone(zone)
+            cost = "" if run["cost"] is None else f" · {self.money(run['cost'])}"
+            rows.append({"icon": ICONS.get(run["kind"], "⚡"), "text": run["name"], "url": url,
+                         "note": f"{start:%d.%m.%Y %H:%M}{cost}"})  # fmt: skip
+        return rows
+
+    def week(self) -> list[dict[str, Any]]:
+        """Planer, næsten gratis strøm og nye tariffer, til ugens overblik."""
+        rows = []
+        for machine in self.book.machines.values():
+            if plan := machine["plan"]:
+                start = datetime.fromisoformat(plan["start"]).astimezone(self.zone)
+                rows.append({"icon": ICONS.get(machine["kind"], "⚡"), "text": machine["name"],
+                             "day": f"{start:%Y-%m-%d}", "time": f"{start:%H:%M}"})  # fmt: skip
+        for row in self.free_times():
+            start = datetime.fromisoformat(row["start"]).astimezone(self.zone)
+            rows.append({"icon": "⚡", "text": self.say("free"), "day": f"{start:%Y-%m-%d}",
+                         "time": f"{start:%H:%M}"})  # fmt: skip
+        if change := self._change():
+            day = date.fromisoformat(change["day"])
+            text = self.say("new_price", day=f"{day.day}/{day.month}")
+            rows.append({"icon": "🧾", "text": text, "day": change["day"]})
+        return rows
+
+    async def undo(self, key: Any) -> bool:
+        """Læg det, der lige blev slettet, tilbage."""
+        if not self.regrets.use(key):
+            return False
+        await self.changed()
+        return True
 
     def for_saved(self) -> list[dict[str, Any]]:
         month = self.now.astimezone(self.zone).strftime("%Y-%m")
@@ -1129,6 +1190,110 @@ class WattMate:
         if before != json.dumps(self.book.leaks):
             await self.changed()
 
+    # --- næsten gratis strøm ---------------------------------------------------------------
+
+    @property
+    def free_to(self) -> float:
+        """Så lidt skal en kWh koste med det hele. En krone er mindre værd end en euro."""
+        own = self.book.settings["free_to"]
+        crowns = self.hass.config.currency in ("DKK", "SEK", "NOK", "ISK", "CZK")
+        return own if own is not None else 0.1 if crowns else 0.01
+
+    def free_times(self) -> list[dict[str, Any]]:
+        """Tidsrum på mindst en halv time, hvor strømmen er næsten gratis, fra nu af."""
+        rows: list[dict[str, Any]] = []
+        if not self.book.settings["free"]:
+            return rows
+        for slot, price in self.prices.slots.items():
+            if price > self.free_to or slot + QUARTER <= self.now:
+                continue
+            if rows and rows[-1]["end"] == slot:
+                rows[-1].update(end=slot + QUARTER, low=min(rows[-1]["low"], price))
+            else:
+                rows.append({"start": slot, "end": slot + QUARTER, "low": price})
+        return [
+            {**{k: r[k].isoformat() for k in ("start", "end")}, "low": round(r["low"], 4)}
+            for r in rows
+            if r["end"] - r["start"] >= 2 * QUARTER
+        ]
+
+    async def _free(self, local: datetime) -> None:
+        """Sig det én gang, så snart priserne er kendt, men ikke om natten."""
+        if not self.book.settings["phones"] or not 7 <= local.hour < 22:
+            return
+        told = self.book.free
+        new = [r for r in self.free_times() if not told or r["start"] >= told]
+        if not new:
+            return
+        self.book.free = new[-1]["end"]
+        await self.changed()
+        lines = []
+        for row in new[:4]:
+            start, end = (
+                datetime.fromisoformat(row[k]).astimezone(self.zone) for k in ("start", "end")
+            )
+            day = self.say("free_today" if start.date() == local.date() else "free_tomorrow")
+            clock = f"{start:%H:%M}–{end:%H:%M}"
+            lines.append(self.say("free_row", day=day, time=clock, low=self.money(row["low"])))
+        names = [m["name"] for m in self.book.machines.values()][:4]
+        if names:
+            lines.append(self.say("free_use", names=", ".join(names)))
+        title = self.say("free_below" if min(r["low"] for r in new) < 0 else "free")
+        await self._push(title, "\n".join(lines), "wattmate-free")
+
+    # --- husbatteriet ----------------------------------------------------------------------
+
+    @callback
+    def plan_battery(self) -> None:
+        setup = self.book.settings["battery"]
+        if not setup:
+            self.battery = None
+            return
+        level, state = None, self.hass.states.get(setup["sensor"]) if setup["sensor"] else None
+        try:
+            level = float(state.state) if state else None
+        except ValueError:
+            level = None
+        if level is None or not 0 <= level <= 100:
+            level = None
+        use = self._usual[1] if self._usual else {}
+        # Uden en måler regnes der med det, huset altid bruger, og mindst en halv kWh i timen
+        base = max(self.book.settings["base"] / 1000, 0.5)
+        found = battery.plan(
+            self.prices,
+            self.now,
+            setup,
+            setup["keep"] if level is None else level,
+            {h: use.get(h, base) for h in range(24)},
+            self.zone,
+        )
+        # Uden priser er der ingen plan, og så skal der ikke stå, at den ikke kan betale sig
+        self.battery = found and {
+            **found,
+            "level": level,
+            "now": battery.doing(found, self.now),
+        }
+
+    async def _battery(self, local: datetime) -> None:
+        """Ny plan hvert kvarter, og en hændelse, når batteriet skal noget andet."""
+        if not self.book.settings["battery"]:
+            self._doing = ""
+            return
+        if self._usual is None or self._usual[0] != local.date():
+            try:
+                self._usual = local.date(), await house_day(self.usage, self.house, local)
+            except Exception:  # statistikken må ikke kunne vælte os
+                _LOGGER.warning("Husets forbrug kunne ikke læses", exc_info=True)
+                self._usual = local.date(), {}
+        elif local.minute % 15 and (self.battery or not self.prices.slots):
+            return
+        self.plan_battery()
+        self.tell()
+        if self.battery and self.battery["now"] != self._doing and self.prices.slots:
+            self._doing = self.battery["now"]
+            data = {"do": self._doing, "level": self.battery["level"]}
+            self.hass.bus.async_fire(EVENT_BATTERY, data)
+
     async def _silent(self, local: datetime) -> None:
         """Sig det én gang, når priserne er blevet væk. Ellers venter maskinerne forgæves."""
         if not self.book.settings["price"] or self.prices.at(self.now) is not None:
@@ -1382,6 +1547,9 @@ class WattMate:
         await self.fetch()  # spørger kun, når det er tid
         await self._silent(local)
         await self._water(local)
+        await self._battery(local)
+        if local.minute % 15 == 1:  # lige efter nye priser
+            await self._free(local)
 
     async def _tip(self, key: str, name: str, end: datetime) -> None:
         clock = f"{end.astimezone(self.zone):%H:%M}"
