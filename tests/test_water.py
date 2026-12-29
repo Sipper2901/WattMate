@@ -44,7 +44,9 @@ def test_svarene_bliver_laest() -> None:
         with pytest.raises(ValueError):
             water.answer(bad)
     assert water.house(HOUSE) == "Flakhaven 2, 5000 Odense"
-    for bad in (None, [], {"address": None}, {"address": {**HOUSE["address"], "house_number": ""}},
+    street = {"address": {k: v for k, v in HOUSE["address"].items() if k != "house_number"}}
+    assert water.house(street) == "Flakhaven, 5000 Odense"
+    for bad in (None, [], {"address": None}, {"address": {**HOUSE["address"], "road": ""}},
                 {"address": {**HOUSE["address"], "country_code": "se"}}):  # fmt: skip
         assert water.house(bad) == ""
     assert water.first({"hits": [PLACE], "unambiguous": None}) == IDENT
@@ -103,7 +105,7 @@ async def test_opslaget(hass, entry, aioclient_mock) -> None:  # noqa: F811
     assert found["prices"][0]["price"] == 20.63 and found["id"] == IDENT
     near, first, second = aioclient_mock.mock_calls
     assert dict(near[1].query) == {
-        "lat": "55.396", "lon": "10.389", "zoom": "18", "format": "jsonv2",
+        "lat": "55.396", "lon": "10.389", "zoom": "18", "layer": "address", "format": "jsonv2",
     }  # fmt: skip
     asked = {"text": "Flakhaven 2, 5000 Odense"}
     assert first[2]["params"] == {"name": "find_address", "arguments": asked}

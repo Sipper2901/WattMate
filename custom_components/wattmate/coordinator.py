@@ -8,6 +8,7 @@ import logging
 import math
 import random
 from bisect import bisect_right
+from contextlib import suppress
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -791,7 +792,8 @@ class WattMate:
             else:
                 found = row["value"]
                 new = {"kind": found["kind"], "name": found["name"], "starter": found["id"]}
-                self.book.save_machine({**new, "tell": True})
+                with suppress(BookError):  # der er ikke plads til flere, men resten skal med
+                    self.book.save_machine({**new, "tell": True})
         await self.changed()
 
     # --- stemme ----------------------------------------------------------------------------
@@ -1110,7 +1112,8 @@ class WattMate:
                 raise BookError("home")
             # Rundet til ca. 100 meter. Naboen får vand fra det samme værk
             lat, lon = (round(x, 3) for x in place)
-            ask = {"lat": lat, "lon": lon, "zoom": 18, "format": "jsonv2"}
+            # Kun adresser: det nærmeste kan ellers være en bænk eller en butik uden husnummer
+            ask = {"lat": lat, "lon": lon, "zoom": 18, "layer": "address", "format": "jsonv2"}
             text = water.house(await self._get(water.NEAR, **ask))
             hits = await self._ask_water("find_address", text=text) if text else {}
             if not (address := water.first(hits)):

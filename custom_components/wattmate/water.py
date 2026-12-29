@@ -55,13 +55,14 @@ def _number(value: Any, top: float) -> float | None:
 
 
 def house(data: Any) -> str:
-    """Adressen på det nærmeste hus, som man ville skrive den. Tom, hvis der ikke er et."""
+    """Adressen på det nærmeste hus, som man ville skrive den. Uden nummer er vejen nok: den får
+    vand fra det samme værk. Tom, hvis der ikke er en vej."""
     at = data.get("address") if isinstance(data, dict) else None
     if not isinstance(at, dict) or at.get("country_code") != "dk":
         return ""
     road, number, code = (_text(at.get(k)) for k in ("road", "house_number", "postcode"))
     town = next((t for k in TOWNS if (t := _text(at.get(k)))), "")
-    return f"{road} {number}, {code} {town}".strip() if road and number and code else ""
+    return f"{f'{road} {number}'.strip()}, {code} {town}".strip() if road and code else ""
 
 
 def first(data: dict[str, Any]) -> str:
