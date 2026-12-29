@@ -26,6 +26,7 @@ START = (
 END = ("end", "end_time", "to", "till")
 PRICE = ("value_inc_vat", "total", "value", "price", "price_per_kwh", "per_kwh", "p")
 GUESSES = ("forecast",)  # gæt på priser, der ikke er kendt endnu
+KILO = 2.0  # kr. pr. kg CO₂, når både prisen og CO₂ skal tælle. 100 g vejer som 20 øre
 CENTS = ("øre", "öre", "ore", "ct", "cent", "cents", "c", "p", "gr", "¢")
 
 
@@ -101,21 +102,44 @@ class Prices:
         sun: Mapping[datetime, float] | None = None,  # kWh til overs i hvert kvarter
         sell: float = 0.0,  # det, man får for en kWh, der bliver sendt ud på nettet
         limits: tuple[float | None, float | None] = (None, None),  # (billig til, dyr fra)
+        co2: Mapping[datetime, float] | None = None,  # gram pr. kWh i hvert kvarter
     ) -> None:
         self.slots = dict(sorted((slots or {}).items()))
         self.sun = dict(sun or {})
         self.sell = sell
         self.limits = limits
+        self.co2 = dict(co2 or {})
+        self.green = ""  # "" = den billigste tid, "mix" = begge dele, "green" = mindst CO₂
         self.busy: dict[datetime, float] = {}  # kWh, andre maskiner bruger i kvarteret
         self.cap = 0.0  # så mange kW må der højst bruges på én gang. 0 = lige meget
         self._starts = list(self.slots)
 
-    def beside(self, busy: Mapping[datetime, float], cap: float) -> Prices:
+    def beside(self, busy: Mapping[datetime, float], cap: float, green: str = "") -> Prices:
         """Det samme, men når andre maskiner allerede har taget noget af solen og pladsen."""
         sun = {k: max(0.0, v - busy.get(k, 0)) for k, v in self.sun.items()}
-        new = Prices(self.slots, sun, self.sell)
-        new.busy, new.cap = dict(busy), cap
+        new = Prices(self.slots, sun, self.sell, co2=self.co2)
+        new.busy, new.cap, new.green = dict(busy), cap, green
         return new
+
+    def grams(self, start: datetime, shape: list[float]) -> float | None:
+        """CO₂ fra en kørsel i gram. Egen sol udleder ikke noget. None = det vides ikke."""
+        total = 0.0
+        for i, kwh in enumerate(shape):
+            slot = floor(start + QUARTER * i + QUARTER / 2)
+            if (gram := self.co2.get(slot)) is None:
+                return None
+            total += max(0.0, kwh - self.sun.get(slot, 0.0)) * gram
+        return total
+
+    def varies(self, when: datetime, zone: tzinfo) -> bool:
+        """Er der noget at vinde ved at vente i dag, eller er alle tider næsten lige gode?"""
+        date = when.astimezone(zone).date()
+        gas = [g for s, g in self.co2.items() if s.astimezone(zone).date() == date]
+        rows = {"": [self.day(when, zone)], "green": [gas or self.day(when, zone)]}
+        return any(
+            row and max(row) - min(row) >= 0.1 * max(abs(sum(row) / len(row)), 0.01)
+            for row in rows.get(self.green, [self.day(when, zone), gas])
+        )
 
     def _pay(self, slot: datetime, price: float, kwh: float) -> float:
         """Prisen for strøm i ét kvarter. Den fra solen koster kun det, man ellers fik for den."""
@@ -240,9 +264,18 @@ class Prices:
     def best(
         self, now: datetime, shape: list[float], *rules: Any, **more: Any
     ) -> dict[str, Any] | None:
-        """Den billigste start, og den tidligste, når flere koster det samme."""
-        found = None
-        for row in self.starts(now, shape, *rules, **more):
+        """Den billigste start, og den tidligste, når flere koster det samme.
+
+        Skal CO₂ tælle med, er det kun blandt de tider, hvor den kendes."""
+        found, rows = None, self.starts(now, shape, *rules, **more)
+        if self.green:
+            known = [(s, c, g) for s, c in rows if (g := self.grams(s, shape)) is not None]
+            if self.green == "green":
+                known.sort(key=lambda r: (round(r[2], 1), round(r[1], 4)))
+            else:
+                known.sort(key=lambda r: round(r[1] + r[2] / 1000 * KILO, 4))
+            rows = [known[0][:2]] if known else rows
+        for row in rows:
             if found is None or row[1] < found[1] - 1e-9:
                 found = row
         if found is None:

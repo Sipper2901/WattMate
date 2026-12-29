@@ -66,12 +66,21 @@ async def address() -> str:
 
 
 async def green() -> str:
-    url = "https://api.energidataservice.dk/dataset/CO2EmisProg"
-    ask = {"start": "now", "filter": '{"PriceArea":["DK1","DK2"]}', "sort": "Minutes5UTC asc"}
-    answer = await get(url, **ask, timezone="utc", limit="0")
-    rows = answer["records"]
-    print({k: v for k, v in answer.items() if k != "records"}, rows[:3], rows[-2:], flush=True)
-    return f"{len(rows)} rækker"
+    now, out = datetime.now(UTC), []
+    first = danish.floor(now) - timedelta(hours=1)
+    for area in ("DK1", "DK2"):
+        ask = {"filter": json.dumps({"PriceArea": [area]}), "timezone": "utc", "limit": "1000"}
+        found = danish.co2(
+            await get(danish.GREEN, start=f"{first:%Y-%m-%dT%H:%M}", **ask), area
+        )
+        assert found, f"{area}: ingen tal"
+        assert min(found) == first, f"{area}: begynder {min(found)} og ikke {first}"
+        assert danish.floor(now) in found, f"{area}: tallet lige nu mangler"
+        assert max(found) > now + timedelta(hours=3), f"{area}: slutter {max(found)}"
+        steps = {b - a for a, b in zip(list(found), list(found)[1:], strict=False)}
+        assert steps == {timedelta(minutes=15)}, f"{area}: huller {steps}"
+        out.append(f"{area}: {len(found)} kvarter, {found[danish.floor(now)]} g nu")
+    return ", ".join(out)
 
 
 CHECKS = {"Strømligning": deals, "Adressesøgningen": address, "CO2-prognosen": green}
