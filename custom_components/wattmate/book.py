@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta, tzinfo
 from typing import Any
 
 from . import danish
-from .prices import QUARTER, Prices, within
+from .prices import QUARTER, Prices, floor, within
 
 MAX_MACHINES, MAX_RUNS = 100, 200
 ROW_ID = re.compile(r"^[0-9a-f]{12}$")
@@ -49,7 +49,9 @@ PROGRAMS = {
 }  # fmt: skip
 SETTINGS: dict[str, Any] = {
     "price": "", "tomorrow": "", "vat": 0.0, "extra": 0.0, "tariffs": [], "deal": None,
-    "phones": [], "morning": None, "house": "",
+    "phones": [], "morning": None, "house": "", "voice": True,
+    "solar": True, "sell": 0.0, "base": 300.0,  # egen sol, og hvad huset altid bruger i watt
+    "limit": 0.0,  # så mange kW må der højst bruges på én gang
 }  # fmt: skip
 LATE = timedelta(minutes=30)  # er en plan mere forsinket, starter den ikke af sig selv
 GAP = timedelta(minutes=5)  # længere tid mellem to målinger af watt bliver ikke gættet
@@ -57,6 +59,7 @@ GAP = timedelta(minutes=5)  # længere tid mellem to målinger af watt bliver ik
 STEADY = ("washer", "dryer", "dishwasher")
 ODD = 1.3  # så meget mere end det normale er for meget
 ODD_RUNS, ODD_BEFORE = 3, 8  # så mange kørsler i træk, og så mange før dem at sammenligne med
+LOSS = 0.9  # så meget af strømmen når frem til bilens batteri
 TOP = 50_000  # watt. Et større tal er en fejl i måleren
 
 
@@ -196,7 +199,17 @@ class Book:
         self.machines: dict[str, dict[str, Any]] = data.get("machines") or {}
         self.runs: list[dict[str, Any]] = data.get("runs") or []
         self.settings: dict[str, Any] = {**SETTINGS, **(data.get("settings") or {})}
+        self.paused = bool(data.get("paused"))  # vi er på rejse, så intet starter af sig selv
+        # Sparet pr. måned: {"2026-12": [målt, skønnet]}. Tallene bliver, når kørsler ryger ud
+        self.saved: dict[str, list[float]] = data.get("saved") or {}
+        if "saved" not in data:
+            for run in self.runs:
+                self._save(run, 1)
+        self.levels: dict[str, float] = {}  # bilens batteri lige nu i procent. Gemmes ikke
         for key, machine in self.machines.items():
+            for name, empty in (("battery", ""), ("size", 0.0), ("power", 0.0), ("target", 80.0)):
+                machine.setdefault(name, empty)
+            machine.setdefault("charging", False)
             machine.setdefault("watch", machine["kind"] in STEADY)
             machine.setdefault("odd", None)
             machine.setdefault("calm", None)
@@ -217,7 +230,13 @@ class Book:
                     self._tally(row, 1)
 
     def dump(self) -> dict[str, Any]:
-        return {"machines": self.machines, "runs": self.runs, "settings": self.settings}
+        return {
+            "machines": self.machines,
+            "runs": self.runs,
+            "settings": self.settings,
+            "saved": self.saved,
+            "paused": self.paused,
+        }
 
     # --- backup ----------------------------------------------------------------------------
 
@@ -245,6 +264,9 @@ class Book:
                     "hours": _number(machine["total"]["hours"], 0, 1e7) or 0.0,
                 }
             book.runs = [_run(r) for r in raw.runs[-MAX_RUNS:]]
+            for month, row in raw.saved.items():
+                if re.fullmatch(r"\d{4}-\d\d", month):
+                    book.saved[month] = [_number(row[i], -1e6, 1e6) or 0.0 for i in (0, 1)]
             tariffs = [
                 {**t, "from": _time_text(t["from"]), "to": _time_text(t["to"])}
                 for t in raw.settings["tariffs"]
@@ -263,6 +285,7 @@ class Book:
         known = {r["id"] for r in self.runs}
         runs = [*self.runs, *(r for r in other.runs if r["id"] not in known)]
         self.runs = sorted(runs, key=lambda r: r["start"])[-MAX_RUNS:]
+        self.saved = {**other.saved, **self.saved}
 
     def full_price(self, raw: float, when: datetime, zone: tzinfo) -> float:
         """Den rå pris med moms, eget tillæg og den nettarif, der gælder på tidspunktet."""
@@ -324,6 +347,11 @@ class Book:
             "trigger": trigger,
             "auto": bool(raw.get("auto") and (own or trigger)),
             "daily": bool(raw.get("daily")),
+            "battery": _entity(raw.get("battery"), ("sensor", "number", "input_number")),
+            "size": _number(raw.get("size"), 0, 300) or 0.0,  # bilens batteri i kWh
+            "power": _number(raw.get("power"), 0, 50) or 0.0,  # laderens kW
+            "target": _number(raw.get("target"), 10, 100) or 80.0,
+            "charging": bool(old.get("charging")) and same,
             "told": old.get("told"),
             "cycle": old.get("cycle") if same else None,
             "tell": bool(raw.get("tell")),
@@ -358,6 +386,14 @@ class Book:
 
         Har maskinen programmer, er det kun kørsler med det samme program, der tæller."""
         machine = self.machine(key)
+        if (need := self.need(key)) is not None:
+            hours = max(need / (machine["power"] or 11), 0.25)
+            return {
+                "hours": round(hours, 2),
+                "kwh": need,
+                "shape": flat(hours, need),
+                "measured": 0,
+            }
         program = program or machine["program"]
         mine = [r for r in self.runs if r["machine"] == key]
         if program:
@@ -374,6 +410,39 @@ class Book:
             "measured": len(rows),
         }  # fmt: skip
 
+    def need(self, key: str) -> float | None:
+        """Så mange kWh mangler bilen for at nå sit mål. None = det vides ikke."""
+        machine, level = self.machine(key), self.levels.get(key)
+        if machine["kind"] != "car" or not machine["battery"] or not machine["size"]:
+            return None
+        if level is None:
+            return None
+        return round(max(machine["size"] * (machine["target"] - level) / 100 / LOSS, 0.1), 2)
+
+    def beside(self, key: str, prices: Prices, now: datetime) -> Prices:
+        """Priserne, som de er for denne maskine, når de andres planer har taget deres."""
+        limit = self.settings["limit"]
+        if not limit and not prices.sun:
+            return prices
+        busy: dict[datetime, float] = {}
+        for other, machine in self.machines.items():
+            plan, run, cycle = machine["plan"], machine["run"], machine["cycle"]
+            if other == key:
+                continue
+            if run or (cycle and not cycle.get("done")):
+                start = datetime.fromisoformat((run or cycle)["start"])
+                shape = self.usual(other, (cycle or {}).get("program") or "")["shape"]
+            elif plan:
+                start = datetime.fromisoformat(plan["start"])
+                shape = self.usual(other, plan.get("program", ""))["shape"]
+            else:
+                continue
+            for i, kwh in enumerate(shape):
+                slot = floor(start + QUARTER * i)
+                if slot + QUARTER > now:
+                    busy[slot] = busy.get(slot, 0) + kwh
+        return prices.beside(busy, limit)
+
     def best(
         self,
         key: str,
@@ -384,7 +453,7 @@ class Book:
         ready: int | None = -1,
     ) -> dict[str, Any] | None:
         """Den billigste start. ready = -1 er maskinens egen grænse, og None er ingen."""
-        return prices.best(now, *self._rules(key, now, zone, program, ready))
+        return self.beside(key, prices, now).best(now, *self._rules(key, now, zone, program, ready))
 
     def starts(
         self,
@@ -396,7 +465,9 @@ class Book:
         ready: int | None = -1,
     ) -> list[tuple[datetime, float]]:
         """Alle starter, man kan vælge, og hvad de koster."""
-        return prices.starts(now, *self._rules(key, now, zone, program, ready))
+        return self.beside(key, prices, now).starts(
+            now, *self._rules(key, now, zone, program, ready)
+        )
 
     def _rules(
         self, key: str, now: datetime, zone: tzinfo, program: str, ready: int | None
@@ -418,7 +489,7 @@ class Book:
         today = local.date().isoformat()
         minute = local.hour * 60 + local.minute
         idle = not (machine["run"] or machine["plan"])
-        if not machine["daily"] or not idle or machine["told"] == today:
+        if self.paused or not machine["daily"] or not idle or machine["told"] == today:
             return None
         if not DAY[0] <= minute < DAY[1] or any(
             r["machine"] == key
@@ -429,7 +500,8 @@ class Book:
         shape = self.usual(key)["shape"]
         first = now.replace(second=0, microsecond=0)
         last = first + timedelta(minutes=DAY[1] - minute) + QUARTER * len(shape)
-        best = prices.best(first, shape, zone, machine["ready"], _pair(machine["quiet"]), last)
+        mine = self.beside(key, prices, now)
+        best = mine.best(first, shape, zone, machine["ready"], _pair(machine["quiet"]), last)
         if best is None or best["start"] - first >= QUARTER:
             return None
         machine["told"] = today
@@ -556,7 +628,16 @@ class Book:
                 run[field] = round(run[field], 4)
         self.runs = [*self.runs, run][-MAX_RUNS:]
         self._tally(run, 1)
+        self._save(run, 1)
         return run
+
+    def _save(self, run: Mapping[str, Any], sign: int) -> None:
+        """Læg det til, der er sparet mod dagens gennemsnit."""
+        if run["cost"] is None or run["usual"] is None:
+            return
+        row = self.saved.setdefault(run["start"][:7], [0.0, 0.0])
+        i = 0 if run["measured"] else 1
+        row[i] = round(row[i] + sign * (run["usual"] - run["cost"]), 4)
 
     def _tally(self, run: Mapping[str, Any], sign: int) -> None:
         """Hvor meget maskinen har kørt i alt. Tallet bliver, også når gamle kørsler ryger ud."""
@@ -612,6 +693,7 @@ class Book:
         if run is None:
             raise BookError("gone")
         self._tally(run, -1)
+        self._save(run, -1)
         self.runs = [r for r in self.runs if r["id"] != run_id]
 
     def measure(
@@ -666,7 +748,7 @@ class Book:
             }
             news = "start"
         if used:
-            price = prices.at(now)
+            price = prices.live(now, watts)
             run["kwh"] += used
             known = price is not None and run["cost"] is not None
             run["cost"] = run["cost"] + used * price if known else None
@@ -723,6 +805,12 @@ class Book:
             new["extra"] = _number(raw["extra"], -100, 100) or 0.0
         if "vat" in raw:
             new["vat"] = _number(raw["vat"], 0, 100) or 0.0
+        for name in ("voice", "solar"):
+            if name in raw:
+                new[name] = raw[name] is True
+        for name, top in (("sell", 100), ("base", 20_000), ("limit", 100)):
+            if name in raw:
+                new[name] = _number(raw[name], 0, top) or 0.0
         if "tariffs" in raw:
             rows = raw["tariffs"]
             if not isinstance(rows, list) or len(rows) > 12:
@@ -758,14 +846,15 @@ class Book:
         for key, machine in self.machines.items():
             usual = self.usual(key)
             best = self.best(key, prices, now, zone)
-            cost = prices.cost(now, usual["shape"])
+            mine = self.beside(key, prices, now)
+            cost = mine.cost(now, usual["shape"])
             planned = ends = None
             if plan := machine["plan"]:
                 start, then = (
                     datetime.fromisoformat(plan["start"]),
                     self.usual(key, plan.get("program", "")),
                 )
-                planned = prices.cost(start, then["shape"])
+                planned = mine.cost(start, then["shape"])
                 ends = _iso(start + timedelta(hours=then["hours"]))
             run = machine["run"]
             machines.append(
@@ -782,7 +871,9 @@ class Book:
                         "start": _iso(best["start"]),
                         "end": _iso(best["end"]),
                         "cost": round(best["cost"], 4),
+                        "sun": round(mine.free(best["start"], usual["shape"]), 2),
                     },
+                    "level": self.levels.get(key),
                     "now": None if cost is None else round(cost, 4),
                     "ends": ends,
                     "planned": None if planned is None else round(planned, 4),
@@ -801,6 +892,9 @@ class Book:
                         "start": _iso(hour),
                         "price": round(price_then, 4),
                         "level": prices.level(hour, zone, price_then) or "normal",
+                        "sun": round(
+                            sum(prices.sun.get(hour + QUARTER * i, 0) for i in range(4)), 2
+                        ),
                     }
                 )
             hour += timedelta(hours=1)
@@ -811,6 +905,8 @@ class Book:
             ],
             "settings": self.settings,
             "month": self.month(now, zone),
+            "paused": self.paused,
+            "solar": bool(prices.sun),
             "price": None if price is None else round(price, 4),
             "level": prices.level(now, zone),
             "hours": hours,

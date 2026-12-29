@@ -92,11 +92,57 @@ def read(attributes: Mapping[str, Any], unit: Any, zone: tzinfo) -> dict[datetim
 
 
 class Prices:
-    """Kendte priser pr. kvarter."""
+    """Kendte priser pr. kvarter, og den strøm fra egne solceller, der bliver til overs."""
 
-    def __init__(self, slots: Mapping[datetime, float] | None = None) -> None:
+    def __init__(
+        self,
+        slots: Mapping[datetime, float] | None = None,
+        sun: Mapping[datetime, float] | None = None,  # kWh til overs i hvert kvarter
+        sell: float = 0.0,  # det, man får for en kWh, der bliver sendt ud på nettet
+    ) -> None:
         self.slots = dict(sorted((slots or {}).items()))
+        self.sun = dict(sun or {})
+        self.sell = sell
+        self.busy: dict[datetime, float] = {}  # kWh, andre maskiner bruger i kvarteret
+        self.cap = 0.0  # så mange kW må der højst bruges på én gang. 0 = lige meget
         self._starts = list(self.slots)
+
+    def beside(self, busy: Mapping[datetime, float], cap: float) -> Prices:
+        """Det samme, men når andre maskiner allerede har taget noget af solen og pladsen."""
+        sun = {k: max(0.0, v - busy.get(k, 0)) for k, v in self.sun.items()}
+        new = Prices(self.slots, sun, self.sell)
+        new.busy, new.cap = dict(busy), cap
+        return new
+
+    def _pay(self, slot: datetime, price: float, kwh: float) -> float:
+        """Prisen for strøm i ét kvarter. Den fra solen koster kun det, man ellers fik for den."""
+        free = min(kwh, self.sun.get(slot, 0.0)) if self.sell < price else 0.0
+        return free * self.sell + (kwh - free) * price
+
+    def live(self, when: datetime, watts: float) -> float | None:
+        """Prisen for én kWh lige nu til noget, der bruger så mange watt."""
+        price, quarter = self.at(when), max(watts, 1) / 4000
+        if price is None or not self.sun:
+            return price
+        return self._pay(floor(when), price, quarter) / quarter
+
+    def free(self, start: datetime, shape: list[float]) -> float:
+        """Hvor stor en del af strømmen der kommer fra ens egne solceller, fra 0 til 1."""
+        used = sum(
+            min(kwh, self.sun.get(floor(start + QUARTER * i + QUARTER / 2), 0.0))
+            for i, kwh in enumerate(shape)
+        )
+        return used / sum(shape) if sum(shape) else 0.0
+
+    def crowded(self, start: datetime, shape: list[float]) -> bool:
+        """Bliver der brugt for meget på én gang sammen med de andre maskiner?"""
+        if not self.cap or not self.busy:
+            return False
+        for i, kwh in enumerate(shape):
+            other = self.busy.get(floor(start + QUARTER * i + QUARTER / 2), 0.0)
+            if other > 0 and (other + kwh) * 4 > self.cap:
+                return True
+        return False
 
     def at(self, when: datetime) -> float | None:
         i = bisect_right(self._starts, when) - 1
@@ -112,10 +158,11 @@ class Prices:
         """Prisen for en kørsel, hvor shape er kWh for hvert kvarter. None = prisen mangler."""
         total = 0.0
         for i, kwh in enumerate(shape):
-            price = self.at(start + QUARTER * i + QUARTER / 2)
+            middle = start + QUARTER * i + QUARTER / 2
+            price = self.at(middle)
             if price is None:
                 return None
-            total += price * kwh
+            total += self._pay(floor(middle), price, kwh) if self.sun else price * kwh
         return total
 
     def day(self, when: datetime, zone: tzinfo) -> list[float]:
@@ -168,14 +215,14 @@ class Prices:
             if last < start + length:
                 last = moment(day + timedelta(days=1), ready, zone)
             limit = min(limit, last)
-        found = []
+        found, tight = [], []
         while start + length <= limit:
             if not (quiet and _clash(start, length, quiet, zone)):
                 cost = self.cost(start, shape)
                 if cost is not None:
-                    found.append((start, cost))
+                    (tight if self.crowded(start, shape) else found).append((start, cost))
             start += QUARTER
-        return found
+        return found or tight  # er der ikke plads, er det bedre end slet ikke at køre
 
     def best(
         self, now: datetime, shape: list[float], *rules: Any, **more: Any
@@ -193,6 +240,12 @@ class Prices:
 def within(minute: int, first: int, last: int) -> bool:
     """Ligger minuttet mellem de to klokkeslæt? De må gerne gå hen over midnat."""
     return first <= minute < last if first < last else minute >= first or minute < last
+
+
+def floor(when: datetime) -> datetime:
+    """Ned til kvarterets begyndelse."""
+    when = when.astimezone(UTC)
+    return when.replace(minute=when.minute // 15 * 15, second=0, microsecond=0)
 
 
 def ceil(when: datetime) -> datetime:
