@@ -224,6 +224,11 @@ async def energy_flows(hass: HomeAssistant) -> list[dict[str, Any]]:
         for row in data.get("device_consumption_water", [])
         if row.get("stat_consumption")
     ]
+    # Står en måler begge steder, er det den første, der har prisen
+    first: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        first.setdefault(row["id"], row)
+    rows = list(first.values())
     gallons = hass.config.units is not METRIC_SYSTEM
     for row in rows:
         # Home Assistant regner prisen på vand pr. m³, uanset hvad måleren tæller i. Prisen på gas

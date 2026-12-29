@@ -487,3 +487,22 @@ async def test_vandet_loeber_hele_natten(hass, entry, freezer) -> None:
         assert mate.book.leaks == {}
     with patch("custom_components.wattmate.coordinator.running_water", side_effect=OSError):
         await at("28T07:00")  # statistikken må ikke vælte resten
+
+
+async def test_en_start_der_fejler_bliver_sagt(hass, entry) -> None:
+    """Integrationen bag maskinen kan fejle på sin egen måde. Så må planen ikke dø i stilhed."""
+
+    async def slow(_call):
+        raise TimeoutError
+
+    mate, sent = entry.runtime_data, async_mock_service(hass, "notify", "mobile_app_a")
+    prices(hass)
+    mate.book.set_settings({"price": "sensor.elpris", "phones": ["mobile_app_a"]})
+    hass.states.async_set("switch.vask", "off")
+    hass.services.async_register("switch", "turn_on", slow)
+    key = mate.book.save_machine({"name": "Vask", "starter": "switch.vask"})
+    await mate.changed()
+    mate.book.plan(key, mate.now, True, mate.now)
+    await mate._minute(mate.now)
+    assert len(sent) == 1 and "Vask" in sent[0].data["title"]
+    assert not mate.book.machines[key]["plan"] and not mate._starting

@@ -137,6 +137,14 @@ async def test_vand_og_varme(recorder_mock, hass, freezer) -> None:
     manager = SimpleNamespace(data={"energy_sources": sources})
     with patch("homeassistant.components.energy.data.async_get_manager", return_value=manager):
         assert [r["price"] for r in await energy_flows(hass)] == [70, 0.72, None]
+        # Hovedmåleren kan også stå som en enhed. Den skal kun med én gang og beholde sin pris
+        manager.data["device_consumption_water"] = [
+            {"stat_consumption": "sensor.utaet"}, {"stat_consumption": "sensor.stille"},
+        ]  # fmt: skip
+        both = await energy_flows(hass)
+        assert [(r["id"][7:], r["price"]) for r in both] == [
+            ("utaet", 70), ("varme_gj", 0.72), ("gas", None), ("stille", None),
+        ]  # fmt: skip
         hass.config.units = US_CUSTOMARY_SYSTEM
         assert (await energy_flows(hass))[0]["price"] == pytest.approx(70 / 0.003785, rel=0.01)
 
