@@ -96,9 +96,10 @@ async def tap() -> str:
 
 
 async def nearest() -> str:
-    ask = {"lat": "55.396", "lon": "10.389", "zoom": "18", "format": "jsonv2"}
-    text = water.house(await get(water.NEAR, **ask))
-    assert "Odense" in text, f"fandt {text!r}"
+    ask = {"lat": "55.396", "lon": "10.389", "zoom": "18", "layer": "address", "format": "jsonv2"}
+    found = await get(water.NEAR, **ask)
+    text = water.house(found)
+    assert "Odense" in text, f"fandt {text!r} i {found.get('address') or found}"
     ident = water.first(await vandrapport("find_address", text=text))
     assert ident, f"{text} blev ikke fundet"
     return text
