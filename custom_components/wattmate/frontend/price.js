@@ -102,8 +102,9 @@ export const daysView = (app) => {
     return `<div class="day"><b>${names[i]}</b>${line(low, "lowest")}${line(high, "highest")}</div>`;
   };
   if (!hours.length) return "";
-  const list = groups.map((rows, i) => (rows.length ? `<h3>${names[i]}</h3><div class="hours">${rows.map((r) => `<div><i class="${r.level}" title="${app.t(r.level)}"></i><span>${esc(app.clock(r.start))}</span><b>${esc(app.money(r.price))}</b></div>`).join("")}</div>` : "")).join("");
-  return `<div class="days">${groups.map(tile).join("")}</div><div class="chart"><details data-hours ${app.allHours ? "open" : ""}><summary>${app.t("allHours")}</summary>${list}</details>${app.admin ? `<button class="btn" data-act="shades" style="margin-top:12px">🎨 ${app.t("shades")}</button>` : ""}</div>`;
+  const co2 = app.data.co2 === null || app.data.co2 === undefined ? "" : `<p class="sub">🌿 ${app.t("co2Now", { n: app.grams(app.data.co2) })}</p>`;
+  const list = groups.map((rows, i) => (rows.length ? `<h3>${names[i]}</h3><div class="hours">${rows.map((r) => `<div><i class="${r.level}" title="${app.t(r.level)}"></i><span>${esc(app.clock(r.start))}</span><b>${esc(app.money(r.price))}${typeof r.co2 === "number" ? `<small> · ${esc(app.grams(r.co2))}</small>` : ""}</b></div>`).join("")}</div>` : "")).join("");
+  return `<div class="days">${groups.map(tile).join("")}</div>${co2}<div class="chart"><details data-hours ${app.allHours ? "open" : ""}><summary>${app.t("allHours")}</summary>${list}</details>${app.admin ? `<button class="btn" data-act="shades" style="margin-top:12px">🎨 ${app.t("shades")}</button>` : ""}</div>`;
 };
 
 export const priceView = (app, design) => {

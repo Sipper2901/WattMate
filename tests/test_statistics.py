@@ -1,17 +1,28 @@
 """Forbruget læst fra Home Assistants rigtige statistik."""
 
-from datetime import timedelta
+from datetime import date, datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 from homeassistant.components.recorder.models import StatisticMeanType
 from homeassistant.components.recorder.statistics import async_import_statistics
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
+from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 from pytest_homeassistant_custom_component.components.recorder.common import (
     async_wait_recording_done,
 )
 
-from custom_components.wattmate.usage import Usage
+from custom_components.wattmate.book import Book, BookError
+from custom_components.wattmate.usage import (
+    Usage,
+    energy_flows,
+    flow_candidates,
+    flows,
+    merge_flows,
+    running_water,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -51,3 +62,109 @@ async def test_fra_databasen(recorder_mock, hass) -> None:
         assert sum(found["sensor.taeller"].values()) == pytest.approx(4.5)
         assert sum(found["sensor.watt"].values()) == pytest.approx(5)
         assert found["sensor.findes_ikke"] == {}
+
+
+def cubic(entity, unit):
+    kind = "volume" if unit in ("m³", "L") else "energy"
+    return {**meta(entity, unit, counter=True), "unit_class": kind}
+
+
+async def test_vand_og_varme(recorder_mock, hass, freezer) -> None:
+    await hass.config.async_set_time_zone("Europe/Copenhagen")
+    zone = dt_util.get_default_time_zone()
+    now = datetime(2026, 12, 29, 6, 10, tzinfo=zone)
+    freezer.move_to(now)
+    await async_setup_component(hass, "homeassistant", {})
+    first = datetime(2026, 12, 28, 18, tzinfo=zone)  # 12 hele timer til kl. 6
+
+    def fill(entity, unit, used, **attributes):
+        total, rows = 0.0, [{"start": first - timedelta(hours=1), "state": 0.0, "sum": 0.0}]
+        for i, amount in enumerate(used):
+            total += amount or 0
+            if amount is not None:  # None = Home Assistant var slukket i den time
+                rows.append({"start": first + timedelta(hours=i), "state": total, "sum": total})
+        async_import_statistics(hass, cubic(entity, unit), rows)
+        about = {"unit_of_measurement": unit, "state_class": "total_increasing", **attributes}
+        hass.states.async_set(entity, str(total), about)
+
+    evening = [100, 0, 50, 0, 0, 0]
+    fill("sensor.utaet", "L", [*evening, *[12] * 6], device_class="water")
+    fill("sensor.stille", "m³", [*evening, 0.5, 0, 0.002, 0.002, 0.002, 1], device_class="water")
+    fill("sensor.slukket", "L", [*evening, 12, None, 12, 12, 12, 12], device_class="water")
+    fill("sensor.fjernvarme", "MWh", [0.01] * 12, device_class="energy")
+    fill("sensor.gas", "m³", [1] * 12, device_class="gas")
+    fill("sensor.varme_gj", "GJ", [0.036] * 12, device_class="energy")
+    fill("sensor.varmemaaler_volumen", "m³", [1] * 12)
+    fill("sensor.koeleskab", "kWh", [1] * 12, device_class="energy")
+    hass.states.async_set(
+        "sensor.vand_nu", "3", {"unit_of_measurement": "L", "state_class": "measurement"}
+    )
+    await async_wait_recording_done(hass)
+
+    kinds = {r["id"].split(".")[1]: r["kind"] for r in flow_candidates(hass, ["sensor.stille"])}
+    assert kinds == {
+        "utaet": "water", "slukket": "water", "fjernvarme": "heat", "gas": "heat",
+        "varme_gj": "heat", "varmemaaler_volumen": "heat",
+    }  # fmt: skip
+    book = Book()
+    names = {"utaet": 70, "stille": "", "slukket": None, "fjernvarme": "0,8", "varme_gj": 1}
+    book.set_settings({"flows": [
+        {"id": f"sensor.{k}", "kind": kinds.get(k, "water"), "price": p} for k, p in names.items()
+    ]})  # fmt: skip
+    reader = Usage(hass)
+    found = {r["id"].split(".")[1]: r for r in await flows(reader, book.settings, now)}
+    day = {k: r["periods"]["day"] for k, r in found.items()}
+    assert day["utaet"]["kwh"] == pytest.approx(0.222) and day["utaet"]["cost"] == 15.54
+    assert found["utaet"]["unit"] == "m³" and found["utaet"]["periods"]["today"]["kwh"] == 0.072
+    assert day["fjernvarme"]["kwh"] == pytest.approx(120) and day["fjernvarme"]["cost"] == 96
+    assert day["varme_gj"]["kwh"] == pytest.approx(120) and found["varme_gj"]["unit"] == "kWh"
+    assert day["stille"]["cost"] is None
+
+    leaks = await running_water(reader, book.settings, now)
+    litres = {k: v[1] if v[1] is None else round(v[1]) for k, v in leaks.items()}
+    assert litres == {"sensor.utaet": 60, "sensor.stille": 0, "sensor.slukket": None}
+    book.settings["flows"][0]["night"] = False
+    assert "sensor.utaet" not in await running_water(reader, book.settings, now)
+    assert await energy_flows(hass) == []
+
+    # Prisen på vand er pr. m³, også når måleren tæller i liter. Prisen på gas er pr. dens enhed
+    sources = [
+        {"type": "water", "stat_energy_from": "sensor.utaet", "number_energy_price": 70},
+        {"type": "gas", "stat_energy_from": "sensor.varme_gj", "number_energy_price": 200},
+        {"type": "gas", "stat_energy_from": "sensor.gas", "number_energy_price": None},
+    ]
+    hass.config.components.add("energy")
+    manager = SimpleNamespace(data={"energy_sources": sources})
+    with patch("homeassistant.components.energy.data.async_get_manager", return_value=manager):
+        assert [r["price"] for r in await energy_flows(hass)] == [70, 0.72, None]
+        hass.config.units = US_CUSTOMARY_SYSTEM
+        assert (await energy_flows(hass))[0]["price"] == pytest.approx(70 / 0.003785, rel=0.01)
+
+
+def test_ens_egen_pris_gaar_forud() -> None:
+    chosen = [{"id": "a", "price": 5.0, "show": False, "night": False, "kind": "water", "name": ""}]
+    found = [
+        {"id": "a", "name": "", "kind": "water", "price": 7.0},
+        {"id": "b", "name": "Hane", "kind": "water", "price": None},
+        {"id": "c", "name": "Gas", "kind": "heat", "price": 9.0},
+    ]
+    a, b, c = merge_flows(chosen, found)
+    assert (a["price"], a["known"], a["show"], a["night"]) == (5.0, 7.0, False, False)
+    assert (b["price"], b["known"], b["show"], b["night"]) == (None, None, True, True)
+    assert (c["price"], c["known"], c["night"]) == (None, 9.0, False)
+
+
+def test_vand_bliver_sagt_en_gang_om_ugen() -> None:
+    book, day = Book(), date(2026, 12, 1)
+    book.set_settings({"flows": [{"id": "sensor.v", "kind": "water"}]})
+    said = [i for i in range(16) if book.leak("sensor.v", 60, day + timedelta(days=i))]
+    assert said == [0, 7, 14] and book.leaks["sensor.v"]["since"] == "2026-12-01"
+    assert Book(book.dump()).leaks == book.leaks and not Book.restore(book.dump()).leaks
+    assert not book.leak("sensor.v", 0, day) and book.leaks == {}
+    assert book.leak("sensor.v", 60, day)
+    book.set_settings({"flows": [{"id": "sensor.v", "kind": "water", "night": False}]})
+    assert book.leaks == {}
+    for bad in ([{"id": "x"}], [{"id": "sensor.a", "kind": "el"}], [{"id": "A b", "kind": "water"}],
+                [5], "x", [{"id": "sensor.a", "kind": "heat", "price": -1}]):  # fmt: skip
+        with pytest.raises((BookError, KeyError, TypeError)):
+            book.set_settings({"flows": bad})

@@ -146,5 +146,27 @@
         }
       }
     }
+  },
+  "issues": {
+    "phone": {
+      "title": "WattMate kan ikke sende til {phone}",
+      "description": "Telefonen \"{phone}\" er valgt i WattMate, men den findes ikke i Home Assistant mere, så dens beskeder bliver ikke sendt. Åbn appen Home Assistant på telefonen, eller vælg en anden telefon i WattMates indstillinger."
+    },
+    "thing": {
+      "title": "{name} mangler en enhed i WattMate",
+      "description": "{entity} er valgt til {name}, men den findes ikke mere. Den kan være slettet eller have fået et nyt navn. Ret {name} i WattMate, og vælg den igen."
+    },
+    "price": {
+      "title": "WattMate mangler elprisen",
+      "description": "Der er ikke kommet priser i {hours} timer, så den billigste tid kan ikke findes, og maskiner starter ikke af sig selv. Tjek, om Home Assistant er på nettet, og om den elpris, der er valgt i WattMate, virker."
+    },
+    "deal": {
+      "title": "Din elaftale findes ikke længere",
+      "description": "{name} er ikke på listen over elaftaler mere, så prisen i WattMate kan være forkert. Vælg din aftale igen i WattMates indstillinger."
+    },
+    "green": {
+      "title": "WattMate kan ikke hente CO₂-prognosen",
+      "description": "Energinet har ikke svaret i et døgn, så den grønneste tid kan ikke findes. Så længe vælger WattMate den billigste tid. Det går som regel over af sig selv."
+    }
   }
 }

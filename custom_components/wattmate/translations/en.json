@@ -146,5 +146,27 @@
         }
       }
     }
+  },
+  "issues": {
+    "phone": {
+      "title": "WattMate can't send to {phone}",
+      "description": "The phone \"{phone}\" is chosen in WattMate, but it no longer exists in Home Assistant, so its notifications aren't sent. Open the Home Assistant app on the phone, or choose another phone in WattMate's settings."
+    },
+    "thing": {
+      "title": "{name} is missing an entity in WattMate",
+      "description": "{entity} is chosen for {name}, but it no longer exists. It may have been deleted or renamed. Edit {name} in WattMate and choose it again."
+    },
+    "price": {
+      "title": "WattMate has no electricity price",
+      "description": "No prices have arrived for {hours} hours, so the cheapest time can't be found and machines don't start by themselves. Check that Home Assistant is online and that the price chosen in WattMate works."
+    },
+    "deal": {
+      "title": "Your electricity deal no longer exists",
+      "description": "{name} is no longer on the list of electricity deals, so the price in WattMate may be wrong. Choose your deal again in WattMate's settings."
+    },
+    "green": {
+      "title": "WattMate can't fetch the CO₂ forecast",
+      "description": "Energinet hasn't answered for a day, so the greenest time can't be found. Until it does, WattMate picks the cheapest time. It usually fixes itself."
+    }
   }
 }

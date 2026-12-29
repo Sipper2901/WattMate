@@ -1,6 +1,8 @@
 """WattMate i Home Assistant."""
 
+import json
 from datetime import timedelta
+from unittest.mock import patch
 
 import pytest
 from homeassistant.core import SupportsResponse
@@ -12,6 +14,7 @@ from test_danish import record
 
 from custom_components.wattmate import house
 from custom_components.wattmate.const import DOMAIN, EVENT_DONE
+from custom_components.wattmate.prices import Prices
 
 
 @pytest.fixture
@@ -409,3 +412,78 @@ async def test_et_navn_der_er_et_tal(hass, entry) -> None:
         more = {"friendly_name": name, "unit_of_measurement": "W", "device_class": "power"}
         hass.states.async_set(f"sensor.watt_{name}".lower(), "5", more)
     assert [r["name"] for r in house.meters(hass)] == ["2", "Hus"]
+
+
+async def test_med_i_den_samlede_backup(hass, entry, tmp_path) -> None:
+    """Gennem ✨-menuen: lav filen, ødelæg alt, og hent det ind igen."""
+    hass.config.language = "da"
+    mate, menu = entry.runtime_data, hass.data["mates_hub"]
+    key = mate.book.save_machine({"name": "Vask"})
+    before = json.loads(json.dumps(mate.book.dump()))
+    assert (await menu.backup())["apps"] == ["WattMate"]
+    mate.book.remove_machine(key)
+    mate.book.save_machine({"name": "Ovn"})
+    mate.book.paused = True  # rejsen er begyndt siden
+    seen = await menu.look(menu.made[0])
+    assert seen["apps"][0]["state"] == "ok" and "1 maskiner" in seen["apps"][0]["text"]
+    assert len(await menu.restore(["wattmate"], True)) == 2
+    assert json.loads(json.dumps(mate.book.dump())) == {**before, "paused": True}
+
+
+async def test_det_der_er_galt_staar_under_reparationer(hass, entry) -> None:
+    mate = entry.runtime_data
+    assert mate.problems() == {}
+    mate.book.save_machine({"name": "Vask", "meter": "sensor.vask", "starter": "home_connect:abc"})
+    mate.book.settings.update(phones=["mobile_app_væk"], price="sensor.pris", deal=None)
+    mate.prices, mate.gone = Prices({}), 2
+    assert set(mate.problems()) == {"phone:mobile_app_væk", "price", "thing:sensor.vask"}
+    mate.book.settings["deal"] = {"name": "", "supplier_name": "N1"}
+    assert mate.problems()["deal"] == (0, {"name": "N1"})
+
+
+async def test_vandet_loeber_hele_natten(hass, entry, freezer) -> None:
+    mate, sent = entry.runtime_data, async_mock_service(hass, "notify", "mobile_app_a")
+    hass.config.language = "da"
+    await hass.config.async_set_time_zone("UTC")
+    hass.states.async_set("sensor.vand", "5", {"unit_of_measurement": "L"})
+    mate.book.set_settings(
+        {"phones": ["mobile_app_a"], "flows": [{"id": "sensor.vand", "kind": "water"}]}
+    )
+    calls = []
+
+    async def night(usage, settings, now):
+        calls.append(now)
+        return {"sensor.vand": ("Vandmåler", answer)}
+
+    async def at(clock):
+        freezer.move_to(f"2026-12-{clock}+00:00")
+        await mate._water(mate.now)
+        await hass.async_block_till_done()
+
+    answer = 61.4
+    with patch("custom_components.wattmate.coordinator.running_water", night):
+        for clock in ("20T06:09", "20T06:10", "20T06:11", "20T13:00", "21T12:00", "21T09:00"):
+            await at(clock)
+        assert len(calls) == 2 and len(sent) == 1
+        assert "Vandmåler målte ca. 61 liter" in sent[0].data["message"]
+        row = next(r for r in mate.for_today() if r["icon"] == "💧")
+        assert row["note"] == "61 liter i nat" and mate.public()["leaks"]["sensor.vand"]
+        answer = 0.0
+        await at("22T07:00")
+        assert mate.public()["leaks"] == {}
+        answer = 80.0
+        await at("23T07:00")
+        assert len(sent) == 2
+        hass.states.async_remove("sensor.vand")
+        answer = 0.0
+        await at("24T07:00")
+        assert mate.book.leaks == {}
+        answer = 90.0
+        await at("26T07:00")
+        answer = None  # Home Assistant var slukket i nat, så det vides ikke
+        await at("27T07:00")
+        assert mate.book.leaks["sensor.vand"]["litres"] == 90
+        mate.book.set_settings({"flows": []})  # måleren er fjernet
+        assert mate.book.leaks == {}
+    with patch("custom_components.wattmate.coordinator.running_water", side_effect=OSError):
+        await at("28T07:00")  # statistikken må ikke vælte resten
