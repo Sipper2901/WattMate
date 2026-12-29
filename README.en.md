@@ -94,6 +94,7 @@ The event `wattmate_run_done` is sent when a machine with a meter is done. There
 
 ## Good to know
 
+- **Diagnostics:** if something is wrong, open *Settings → Devices & services → WattMate → ⋮ → Download diagnostics*. The file shows how the app is set up, but no names, addresses, notes or codes.
 - **Don't run machines unattended if the manual says not to.** WattMate only turns on what you have chosen and planned.
 - Many machines don't start when a plug is turned on. Try it before you rely on it.
 - **Saved** is the difference between what the run cost and what it would have cost at the day's average price.

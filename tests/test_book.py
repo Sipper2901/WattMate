@@ -186,3 +186,33 @@ def test_til_skaermen() -> None:
     assert len(data["hours"]) == 35 and data["price"] == 3
     empty = book.public(Prices(), DAY, DK)
     assert empty["price"] is None and empty["machines"][0]["best"] is None and not empty["hours"]
+
+
+@pytest.mark.parametrize("total", [False, True])
+def test_en_tavs_maaler_er_ikke_en_faerdig_maskine(total) -> None:
+    book = Book()
+    key = book.save_machine({"name": "Vask", "meter": "sensor.w"})
+    count = [100 + i / 30 for i in range(91)]  # 2000 W
+    on = count[:31] if total else [2000] * 31
+    assert run(book, key, [*on, *[None] * 40], total) == []
+    later = [count[70]] * 1 + count[71:91] + [count[90]] * 20 if total else [2000] * 20 + [0] * 20
+    (row,) = run(book, key, later, total, DAY + MINUTE * 71)
+    assert row["start"] <= (DAY + MINUTE).isoformat() and len(book.runs) == 1
+    # Kommer måleren aldrig igen, slutter kørslen til sidst, der hvor den sidst blev set
+    run(book, key, count[:31] if total else on, total, DAY + timedelta(hours=8))
+    now = DAY + timedelta(hours=8, minutes=31)
+    book.measure(key, None, total, PRICES, now)
+    assert book.finished(key, PRICES, now + timedelta(hours=5), DK) is None
+    assert book.finished(key, PRICES, now + timedelta(hours=7), DK)["end"] < now.isoformat()
+
+
+def test_en_ny_koersel_efter_en_genstart() -> None:
+    book = Book()
+    key = book.save_machine({"name": "Vask"})
+    book.cycle(key, "ready", "run", "eco", PRICES, DAY, DK)
+    assert book.cycle(key, "run", "finished", "", PRICES, DAY + timedelta(hours=1), DK)
+    # Home Assistant startede igen, og imens gik den næste vask i gang
+    start = DAY + timedelta(hours=5)
+    book.cycle(key, None, "run", "kort", PRICES, start, DK)
+    row = book.cycle(key, "run", "finished", "", PRICES, start + timedelta(hours=1), DK)
+    assert row["program"] == "kort" and row["start"] == start.isoformat() and not row["timed"]

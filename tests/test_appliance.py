@@ -11,7 +11,7 @@ from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_mock_service
 from test_integration import ask, entry, prices  # noqa: F401
 
-from custom_components.wattmate import coordinator
+from custom_components.wattmate import appliance, coordinator
 from custom_components.wattmate.book import Book, BookError
 from custom_components.wattmate.const import DOMAIN
 
@@ -299,3 +299,20 @@ async def test_farver_og_graenser(hass, entry, hass_ws_client) -> None:  # noqa:
     reset = {"cheap_to": "", "dear_from": "", "colors": []}
     assert (await ask(client, "settings", {"settings": reset}))["success"]
     assert mate.public()["level"] == "normal"
+
+
+async def test_maerket_paa_en_del_af_en_maskine(hass) -> None:
+    config = MockConfigEntry(domain="home_connect")
+    config.add_to_hass(hass)
+    registry = dr.async_get(hass)
+    whole = registry.async_get_or_create(
+        config_entry_id=config.entry_id, identifiers={("home_connect", "1")},
+        manufacturer="Bosch", model="SMV6",
+    )  # fmt: skip
+
+    class Part:  # som en underenhed i Home Assistant: den har ikke selv et mærke
+        parent_device_id = whole.id
+
+    real = registry.async_get
+    with patch.object(registry, "async_get", lambda i: Part() if i == "del" else real(i)):
+        assert appliance.model(hass, "del") == {"maker": "Bosch", "model": "SMV6"}

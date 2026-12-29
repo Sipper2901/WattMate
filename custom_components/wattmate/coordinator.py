@@ -1048,6 +1048,7 @@ class WattMate:
     # --- hvert minut -----------------------------------------------------------------------
 
     async def _minute(self, moment: datetime) -> None:
+        local = self.now.astimezone(self.zone)  # før beskederne, for de kan tage tid at sende
         self._look_up()
         save = False
         for entity in {m["meter"] for m in self.book.machines.values() if m["meter"]}:
@@ -1068,12 +1069,11 @@ class WattMate:
             await self._due(key, auto, late, programs[key])
         save |= len(programs) != sum(bool(m["plan"]) for m in self.book.machines.values())
         for key, machine in list(self.book.machines.items()):
-            if machine["daily"] and not self.runs(machine):
+            if key in self.book.machines and machine["daily"] and not self.runs(machine):
                 told = machine["told"]
                 if end := self.book.tip(key, self.prices, self.now, self.zone):
                     await self._tip(key, machine["name"], end)
                 save |= told != machine["told"]
-        local = self.now.astimezone(self.zone)
         if local.minute == 0 and local.hour == self.book.settings["morning"]:
             await self._morning(local)
         running = any(m["run"] for m in self.book.machines.values())

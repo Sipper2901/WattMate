@@ -89,6 +89,7 @@ SETTINGS: dict[str, Any] = {
     "colors": [],  # egne farver til billig, mellem og dyr. Tom = appens
 }  # fmt: skip
 LATE = timedelta(minutes=30)  # er en plan mere forsinket, starter den ikke af sig selv
+DEAF = timedelta(hours=6)  # så længe ventes der på en måler, der ikke svarer, før en kørsel slutter
 GAP = timedelta(minutes=5)  # længere tid mellem to målinger af watt bliver ikke gættet
 # Maskiner, der bruger nogenlunde det samme hver gang, så et spring er værd at sige
 STEADY = ("washer", "dryer", "dishwasher")
@@ -668,7 +669,7 @@ class Book:
         plan, cycle = machine["plan"], machine["cycle"]
         if new == "run":
             machine["plan"] = None
-            if old == "pause" or (old is None and cycle):
+            if old == "pause" or (old is None and cycle and not cycle.get("done")):
                 return None
             machine["cycle"] = {
                 "start": _iso(now), "program": program, "whole": old is not None,
@@ -786,6 +787,8 @@ class Book:
         machine = self.machine(key)
         last, watts, used = machine["last"], None, 0.0
         machine["last"] = {"at": _iso(now), "value": value}
+        if run := machine["run"]:  # hvor længe måleren har været væk
+            run["deaf"] = None if value is not None else run.get("deaf") or _iso(now)
         if value is None:
             if total and last:  # en tæller husker selv, så den gamle stand gælder stadig
                 machine["last"] = last
@@ -848,6 +851,9 @@ class Book:
             return None
         start, seen = (datetime.fromisoformat(run[k]) for k in ("start", "seen"))
         if now - seen < timedelta(minutes=machine["pause"]):
+            return None
+        deaf = run.get("deaf")  # måleren svarer ikke, så ingen ved, om den stadig kører
+        if deaf and now - datetime.fromisoformat(deaf) < DEAF:
             return None
         machine["run"] = None
         if seen - start < timedelta(minutes=2) or run["kwh"] < 0.02:
