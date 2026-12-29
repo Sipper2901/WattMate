@@ -32,6 +32,7 @@ KINDS: dict[str, tuple[float, float, int]] = {
 STARTERS = ("switch", "input_boolean", "script", "button", "input_button")
 APPLIANCE = "home_connect:"  # en maskine fra Home Connect, efterfulgt af enhedens id
 DEVICE = re.compile(r"^home_connect:[0-9a-zA-Z_-]{1,64}$")
+COLOR = re.compile(r"^#[0-9a-f]{6}$")
 PROGRAM = re.compile(r"^[a-z0-9_]{1,120}$")
 AHEAD = timedelta(hours=23)  # så langt frem kan maskinens egen forsinkede start altid nå
 _DISH = "dishcare_dishwasher_program_"
@@ -47,11 +48,45 @@ PROGRAMS = {
         "night_wash": (4, 1.0), "pre_rinse": (0.25, 0.05), "machine_care": (2.25, 1.3),
     }.items()
 }  # fmt: skip
+# Andre programmer kendes på ord i navnet: (ord, timer, kWh). Den første, der passer, gælder
+WORDS: dict[str, tuple[tuple[str, float, float], ...]] = {
+    "dishwasher": (
+        (r"rinse|skyl", 0.25, 0.05), (r"eco|øko|efficient", 3.75, 0.75),
+        (r"quick|kurz|kort|hurtig|speed|express|\b1 ?h\b", 1, 1.0),
+        (r"inten|power|gryde|pots|maximum|care$|7[05]", 2.25, 1.3),
+        (r"nat|night|stille|silen", 4, 1.0), (r"glas|skån|delicate|4[05]", 1.5, 0.8),
+        (r"auto|sensor", 2.5, 1.0), (r"normal|daily|daglig|mix|6[05]", 2, 1.1),
+    ),
+    "washer": (
+        (r"wash and dry|vask og tør", 5, 3.5),
+        (r"spin|centrifug|rinse|skyl|drain|udpump", 0.4, 0.1), (r"eco|øko", 3.25, 0.6),
+        (r"super|quick|kort|hurtig|speed|express|\b15\b", 0.6, 0.3),
+        (r"9[05]|hygie|drum|tromle", 2.5, 1.9), (r"60", 2.25, 1.1),
+        (r"wool|uld|silk|silke|delicate|fin|sensitiv|kold|cold|20", 0.9, 0.25),
+        (r"40|cotton|bomuld|towel|håndkl", 2.25, 0.7), (r"30|mix|easy|synt|sport", 1.5, 0.45),
+    ),
+    "dryer": (
+        (r"cold|kold", 0.5, 0.1), (r"wool|uld|basket", 0.25, 0.15),
+        (r"super|quick|kort|hurtig|express|\b15\b", 0.75, 0.7),
+        (r"towel|håndkl|hygie|bed|senge|down|dun|pillow", 2.75, 2.0),
+        (r"synt|easy|mix|skjort|shirt|sport|outdoor|delicate", 1.25, 0.9),
+        (r"eco|øko|cotton|bomuld|skab", 2.75, 1.6),
+    ),
+}  # fmt: skip
+ECO = re.compile(r"eco|øko")
+LABEL = {"dishwasher": 0.75, "washer": 0.6, "dryer": 1.6}  # kWh på Eco i tallene herover
+PERIODS = ("today", "day", "week", "month", "quarter", "half", "year")
+EACH = PERIODS
+STATISTIC = re.compile(r"^[a-z0-9_]+[.:][a-z0-9_]+$")
 SETTINGS: dict[str, Any] = {
     "price": "", "tomorrow": "", "vat": 0.0, "extra": 0.0, "tariffs": [], "deal": None,
     "phones": [], "morning": None, "house": "", "voice": True,
     "solar": True, "sell": 0.0, "base": 300.0,  # egen sol, og hvad huset altid bruger i watt
     "limit": 0.0,  # så mange kW må der højst bruges på én gang
+    "cheap_to": None, "dear_from": None,  # egne grænser i kr. pr. kWh. None = efter dagen
+    "meters": [],  # enheder på siden med forbrug: {"id", "name", "show"}
+    "periods_house": list(PERIODS), "periods_each": ["day", "week", "month"],
+    "colors": [],  # egne farver til billig, mellem og dyr. Tom = appens
 }  # fmt: skip
 LATE = timedelta(minutes=30)  # er en plan mere forsinket, starter den ikke af sig selv
 GAP = timedelta(minutes=5)  # længere tid mellem to målinger af watt bliver ikke gættet
@@ -149,6 +184,32 @@ def _run(raw: Mapping[str, Any]) -> dict[str, Any]:
     return row
 
 
+def _meter(raw: Mapping[str, Any]) -> dict[str, Any]:
+    if not STATISTIC.match(str(raw["id"])):
+        raise BookError("invalid")
+    return {"id": raw["id"], "name": _text(raw.get("name")), "show": raw.get("show") is not False}
+
+
+def estimate(machine: Mapping[str, Any], program: str) -> tuple[float, float]:
+    """(timer, kWh) for et program, der ikke er målt. Maskinens energimærke retter tallene til."""
+    kind, own = machine["kind"], (machine["hours"], machine["kwh"])
+    name = program.split("_program_")[-1].replace("_", " ").casefold()
+    found = PROGRAMS.get(program) or next(
+        (row[1:] for row in WORDS.get(kind, ()) if name and re.search(row[0], name)), None
+    )
+    if found is None:
+        return own
+    hours, kwh = found
+    eco, sheet = ECO.search(name), machine["sheet"] or {}
+    if eco and sheet.get("hours"):
+        hours = sheet["hours"]
+    if kind in LABEL and (real := machine["label"] / 100 or sheet.get("kwh")):
+        change = real / LABEL[kind] - 1
+        # Tallet gælder Eco. De varme programmer følger kun halvt med
+        kwh *= 1 + (change if eco else change / 2)
+    return hours, round(max(kwh, 0.01), 2)
+
+
 def _deal(raw: Any) -> dict[str, Any] | None:
     """Ens elaftale: netselskab, og aftalen hos elselskabet."""
     if not raw:
@@ -207,7 +268,14 @@ class Book:
                 self._save(run, 1)
         self.levels: dict[str, float] = {}  # bilens batteri lige nu i procent. Gemmes ikke
         for key, machine in self.machines.items():
-            for name, empty in (("battery", ""), ("size", 0.0), ("power", 0.0), ("target", 80.0)):
+            for name, empty in (
+                ("battery", ""),
+                ("size", 0.0),
+                ("power", 0.0),
+                ("target", 80.0),
+                ("label", 0.0),
+                ("sheet", None),
+            ):
                 machine.setdefault(name, empty)
             machine.setdefault("charging", False)
             machine.setdefault("watch", machine["kind"] in STEADY)
@@ -351,6 +419,8 @@ class Book:
             "size": _number(raw.get("size"), 0, 300) or 0.0,  # bilens batteri i kWh
             "power": _number(raw.get("power"), 0, 50) or 0.0,  # laderens kW
             "target": _number(raw.get("target"), 10, 100) or 80.0,
+            "label": _number(raw.get("label"), 0, 1000) or 0.0,  # kWh pr. 100 gange, fra mærket
+            "sheet": old.get("sheet") if same and kind == old.get("kind") else None,
             "charging": bool(old.get("charging")) and same,
             "told": old.get("told"),
             "cycle": old.get("cycle") if same else None,
@@ -373,6 +443,17 @@ class Book:
         key = key or uuid.uuid4().hex[:12]
         self.machines[key] = row
         return key
+
+    def favourite(self, key: str, program: str) -> None:
+        """Det program, der altid bruges. Tomt = det, der står på maskinen."""
+        machine = self.machine(key)
+        if program and not machine["starter"]:
+            raise BookError("starter")
+        machine["program"] = _text(program, 120)
+
+    def save_sheet(self, key: str, model: str, found: Mapping[str, float]) -> None:
+        """Forbruget på Eco fra producentens datablad for netop den model."""
+        self.machine(key)["sheet"] = {"model": model, **found}
 
     def remove_machine(self, key: str) -> None:
         """Kørslerne bliver, så besparelsen stadig passer."""
@@ -400,7 +481,7 @@ class Book:
             mine = [r for r in mine if r.get("program") == program]
         rows = [r for r in mine if r["measured"]][-5:]
         if not rows or not machine["meter"]:
-            hours, kwh = PROGRAMS.get(program) or (machine["hours"], machine["kwh"])
+            hours, kwh = estimate(machine, program)
             if timed := [r for r in mine if r.get("timed")][-5:]:  # tiden kendes, forbruget ikke
                 hours = round(_middle([_hours(r) for r in timed]), 2) or hours
             return {"hours": hours, "kwh": kwh, "shape": flat(hours, kwh), "measured": 0}
@@ -811,6 +892,25 @@ class Book:
         for name, top in (("sell", 100), ("base", 20_000), ("limit", 100)):
             if name in raw:
                 new[name] = _number(raw[name], 0, top) or 0.0
+        for name in ("cheap_to", "dear_from"):
+            if name in raw:
+                new[name] = _number(raw[name], -100, 100)
+        if None not in (new["cheap_to"], new["dear_from"]) and new["cheap_to"] >= new["dear_from"]:
+            raise BookError("limits")
+        if "colors" in raw:
+            colors = [str(c).lower() for c in raw["colors"] or []]
+            if len(colors) not in (0, 3) or not all(COLOR.match(c) for c in colors):
+                raise BookError("invalid")
+            new["colors"] = colors
+        for name in ("periods_house", "periods_each"):
+            if name in raw:
+                if not isinstance(raw[name], list):
+                    raise BookError("invalid")
+                new[name] = [p for p in PERIODS if p in raw[name]]
+        if "meters" in raw:
+            if not isinstance(raw["meters"], list) or len(raw["meters"]) > 60:
+                raise BookError("invalid")
+            new["meters"] = list({m["id"]: m for m in map(_meter, raw["meters"])}.values())
         if "tariffs" in raw:
             rows = raw["tariffs"]
             if not isinstance(rows, list) or len(rows) > 12:

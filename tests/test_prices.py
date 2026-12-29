@@ -91,3 +91,17 @@ def test_stille_timer_midt_i_et_kvarter() -> None:
     prices = hours([1, 1, 1, 5, 5, 5])
     best = prices.best(DAY, [1], DK, quiet=(10, 3 * 60))
     assert best["start"] == DAY + timedelta(hours=3)
+
+
+def test_egne_graenser() -> None:
+    slots = hours([1] * 8 + [2] * 8 + [3] * 8).slots
+
+    def levels(*limits) -> list:
+        prices = Prices(slots, limits=limits)
+        return [prices.level(DAY + timedelta(hours=h), DK) for h in (0, 12, 20)]
+
+    assert levels(2, 3) == ["cheap", "cheap", "dear"]
+    assert levels(0.5, 4) == ["normal"] * 3
+    # Den, der ikke er valgt, følger stadig dagen
+    assert levels(0.5, None) == ["normal", "normal", "dear"]
+    assert levels(None, 2) == ["cheap", "dear", "dear"]

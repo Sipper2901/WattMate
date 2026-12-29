@@ -107,6 +107,8 @@ def test_hvornaar_der_hentes_igen() -> None:
     midnight = datetime(2026, 12, 29, tzinfo=DK)
     assert danish.next_try(now, midnight, 0).hour == 13
     late = now.replace(hour=14)
-    assert danish.next_try(late, midnight, 0) == late + timedelta(minutes=20)
+    assert danish.next_try(late, midnight, 0) == late + timedelta(minutes=10)
+    evening = now.replace(hour=16)
+    assert danish.next_try(evening, midnight, 0) == evening + timedelta(minutes=20)
     done = danish.next_try(late, midnight + timedelta(days=1), 1)
     assert (done.day, done.hour, done.minute) == (29, 13, 27)

@@ -1,10 +1,12 @@
 // WattMates side og kort. Al data kommer fra Home Assistant; her bliver det kun vist.
-import { dress, lookCss, lookOf, lookTitle, openLook, wear } from "./look.js";
+import { dress, lookCss, lookOf, lookTitle, on, openLook, wear } from "./look.js";
 import { hubTitle, openHub } from "./hub.js";
-import { DESIGNS, LEVELS, PRICE_CSS, priceView } from "./price.js";
+import { DESIGNS, LEVELS, PRICE_CSS, SHADES, daysView, priceView } from "./price.js";
 import { KINDS, TEXT, say } from "./text.js";
+import { USAGE_CSS, usageAdd, usageForm, usageView } from "./usage.js";
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const PARTS = ["🌙", "🌅", "☕", "☀️", "🌆"]; // nat, morgen, formiddag, eftermiddag, aften
 const CSS = `
 :host { display: block; color: var(--primary-text-color); font-family: var(--paper-font-body1_-_font-family, Roboto, sans-serif); --wm: #8a5a00; --wm-soft: color-mix(in srgb, var(--wm) 14%, transparent); --line: var(--divider-color, #ddd); --card: var(--ha-card-background, var(--card-background-color, #fff)); }
 * { box-sizing: border-box; }
@@ -106,6 +108,18 @@ details[open] > summary::before { content: "▾"; }
 .times button { min-height: 52px; padding: 6px 8px; border: 2px solid var(--line); border-radius: 12px; background: none; color: inherit; font: inherit; text-align: center; cursor: pointer; }
 .times button[aria-pressed=true] { border-color: var(--wm); background: var(--wm-soft); }
 .times i { display: inline-block; width: 10px; height: 10px; margin-right: 5px; border-radius: 50%; }
+.quick { flex-basis: 100%; margin-top: 10px; }
+.quick .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(135px, 1fr)); gap: 8px; margin-top: 10px; }
+.quick .grid button { display: grid; align-content: center; gap: 2px; min-height: 62px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); text-align: left; }
+.quick .grid .go { grid-column: 1 / -1; background: var(--wm); border-color: var(--wm); color: var(--on, #fff); }
+.quick .grid .go * { color: inherit; } .quick .grid .go b { font-size: 1.1rem; }
+.quick .grid button:disabled { opacity: .5; cursor: default; }
+.quick label { margin-top: 0; }
+.prog { display: grid; grid-template-columns: 1fr auto 44px; gap: 10px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+.prog:last-child { border: 0; } .prog b, .prog small { display: block; } .prog div + div { text-align: right; }
+.shade { display: grid; grid-template-columns: 52px 1fr; gap: 0 12px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.shade input[type=color] { width: 52px; height: 52px; padding: 3px; border: 1px solid var(--line); border-radius: 12px; background: none; cursor: pointer; }
+.shade label { margin: 0; }
 .state { margin-top: 14px; padding: 10px 12px; border-radius: 12px; background: var(--wm-soft); line-height: 1.5; }
 .state.no { border-left: 5px solid #c77700; background: color-mix(in srgb, #c77700 14%, transparent); }
 .bar { height: 8px; margin: 8px 0 2px; border-radius: 4px; background: var(--line); overflow: hidden; }
@@ -130,7 +144,7 @@ class Base extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
-    this.shadowRoot.innerHTML = `<style>${CSS}${PRICE_CSS}${lookCss("--wm")}</style><div id="main"></div><dialog></dialog><div id="toast" role="status"></div>`;
+    this.shadowRoot.innerHTML = `<style>${CSS}${PRICE_CSS}${USAGE_CSS}${lookCss("--wm")}</style><div id="main"></div><dialog></dialog><div id="toast" role="status"></div>`;
     this.main = this.shadowRoot.getElementById("main");
     this.dialog = this.shadowRoot.querySelector("dialog");
     this.shadowRoot.addEventListener("click", (e) => {
@@ -141,9 +155,33 @@ class Base extends HTMLElement {
       e.preventDefault();
       if (this.onSave) this.onSave(new FormData(e.target), e.target);
     });
+    this.shadowRoot.addEventListener("change", (e) => {
+      const id = e.target.dataset.program;
+      if (!id) return;
+      this.chosen[id] = { program: e.target.value, quick: null, focus: true };
+      this.reprice(id);
+      this.again();
+    });
+    this.shadowRoot.addEventListener("toggle", (e) => {
+      if ("hours" in e.target.dataset) this.allHours = e.target.open;
+    }, true);
     this.dialog.addEventListener("close", () => {
       this.view = null;
       this.onSave = null;
+    });
+  }
+
+  chosen = {}; // programmer valgt på kortene: {maskine: {program, quick}}
+  busy = new Set(); // maskiner, der er ved at blive sat i gang
+
+  /** Husets egne farver til elprisen. Et kort med sit eget valg beholder det. */
+  paint() {
+    const { colors = [] } = (this.data && this.data.settings) || {};
+    const own = !(this.config && this.config.levels) && colors.length === 3;
+    ["cheap", "normal", "dear"].forEach((key, i) => {
+      const set = (name, value) => (own ? this.style.setProperty(name, value) : this.style.removeProperty(name));
+      set(`--${key}`, colors[i]);
+      set(`--${key}-on`, own && on(colors[i]));
     });
   }
 
@@ -176,6 +214,8 @@ class Base extends HTMLElement {
     this.draw();
     this.stop = this._hass.connection.subscribeMessage((data) => {
       this.data = data;
+      this.paint();
+      for (const id of Object.keys(this.chosen)) this.reprice(id);
       this.draw();
       if (this.view) this.view();
     }, { type: "wattmate/subscribe" });
@@ -205,6 +245,19 @@ class Base extends HTMLElement {
     if (day(at) === day(now)) return say(this.lang, "todayAt", { clock });
     if (day(at) === day(new Date(now.getTime() + 864e5))) return say(this.lang, "tomorrowAt", { clock });
     return `${at.toLocaleDateString(this._hass.language || "en", { day: "numeric", month: "short", ...this.zone() })} ${clock}`;
+  }
+
+  /** "i dag", "i morgen" eller en dato */
+  dayOf(iso) {
+    const day = (d) => d.toLocaleDateString("sv", this.zone());
+    const [at, now] = [new Date(iso), new Date()];
+    if (day(at) === day(now)) return say(this.lang, "today");
+    return day(at) === day(new Date(now.getTime() + 864e5)) ? say(this.lang, "tomorrow").toLowerCase() : at.toLocaleDateString(this._hass.language || "en", { day: "numeric", month: "short", ...this.zone() });
+  }
+
+  /** "3. nov. 2026" */
+  date(iso) {
+    return new Date(iso).toLocaleDateString(this._hass.language || "en", { day: "numeric", month: "short", year: "numeric", ...this.zone() });
   }
 
   /** Hjemmets tidszone, også når telefonen er på rejse. */
@@ -352,6 +405,13 @@ class Base extends HTMLElement {
     else if (act === "cancel") this.do("cancel", { id });
     else if (act === "started") this.do("started", { id }).then((ok) => ok && this.toast(say(this.lang, "noted")));
     else if (act === "plan") this.planForm(id);
+    else if (act === "quick") this.startAt(id, el.dataset.start);
+    else if (act === "favourite") this.favourite(id, el.dataset.programId);
+    else if (act === "compare") this.compare(id);
+    else if (act === "shades") this.shades();
+    else if (act === "auto-shades") {
+      this.do("settings", { settings: { colors: [], cheap_to: "", dear_from: "" } }).then((ok) => ok && this.dialog.close());
+    }
     else if (act === "stop") {
       if (this.armed(el)) this.do("stop", { id }).then((ok) => ok && this.toast(say(this.lang, "stopped")));
     } else if (act === "silent") this.do("silent", { id, on: el.dataset.on === "1" }).then((ok) => ok && this.toast(say(this.lang, "noted")));
@@ -381,7 +441,133 @@ class Base extends HTMLElement {
       <div class="acts">${this.data.mates.fixmate ? `<button class="btn" data-act="fixmate">🔧 ${this.t("oddTask")}</button>` : ""}<button class="btn" data-act="calm" data-id="${esc(m.id)}">${this.t("calm")}</button></div></div>`;
   }
 
+  /** Kan den sættes i gang lige nu, så vis tiderne som knapper. */
+  idle(m) {
+    return !!(m.starter && m.quick && !m.plan && !m.run && !["run", "pause", "delayedstart", "aborting"].includes(m.control.state));
+  }
+
+  /** Det program, maskinen starter med. */
+  programOf(m) {
+    const own = this.chosen[m.id];
+    return (own && own.program) || m.program || m.control.program || "";
+  }
+
+  /** Ét tryk: nu, når det er billigst, eller på et af de gode tidspunkter. Prisen står på knappen. */
+  quick(m) {
+    const { programs, state, remote } = m.control;
+    const program = this.programOf(m);
+    const own = this.chosen[m.id];
+    const { now, best, parts } = own ? own.quick || { now: null, best: null, parts: [] } : m.quick;
+    const waits = this.busy.has(m.id);
+    const wrong = state === null ? "e_offline" : remote === false ? "e_remote" : "";
+    const off = waits || wrong || (own && !own.quick) ? "disabled" : "";
+    const bestNow = best && now !== null && now <= best.cost + 0.005;
+    const price = (n) => (n === null ? "" : `<small>${esc(this.money(n))}</small>`);
+    const button = (start, title, sub, cls = "") => `<button class="${cls}" data-act="quick" data-id="${esc(m.id)}" data-start="${esc(start)}" ${off}><b>${title}</b>${sub}</button>`;
+    const main = bestNow ? button("", `▶️ ${this.t("startNow")}`, `<span>${this.t("nowBest")} · ${esc(this.money(now))}</span>`, "go") : best ? button(best.start, `⚡ ${this.t("startAt", { time: this.time(best.start) })}`, `<span>${this.t("cheapest")} · ${esc(this.money(best.cost))}${now !== null && now - best.cost >= 0.01 ? ` · ${this.t("cheaper", { cost: this.money(now - best.cost) })}` : ""}</span>`, "go") : "";
+    return `<div class="quick">${programs.length ? `<label>${this.t("program")}<select data-program="${esc(m.id)}" ${waits ? "disabled" : ""}>${programs.map((p) => `<option value="${esc(p)}" ${p === program ? "selected" : ""}>${esc(this.programLine(m, p))}</option>`).join("")}</select></label>
+      <div class="acts">${program ? this.star(m, program) : ""}<button class="btn" data-act="compare" data-id="${esc(m.id)}">📊 ${this.t("compare")}</button></div>` : ""}
+      ${waits || wrong ? `<div class="state ${wrong && !waits ? "no" : ""}" role="status">${this.t(waits ? "starting_now" : wrong)}</div>` : ""}
+      <div class="grid">${main}${bestNow ? "" : button("", `▶️ ${this.t("startNow")}`, price(now))}${parts.map((x) => button(x.start, `${PARTS[x.part]} ${this.t("startClock", { clock: this.clock(x.start) })}`, `<small>${esc(this.dayOf(x.start))} · ${esc(this.money(x.cost))}</small>`)).join("")}
+        <button data-act="plan" data-id="${esc(m.id)}"><b>🕒 ${this.t("otherTime")}</b></button></div></div>`;
+  }
+
+  /** "★ Eco 50 °C · 0,75 kWh" */
+  programLine(m, p) {
+    const use = (m.guide || {})[p];
+    return `${m.program === p ? "★ " : ""}${this.program(m, p)}${use ? ` · ${use.measured ? "" : "ca. "}${this.num(use.kwh)} kWh` : ""}`;
+  }
+
+  /** Favoritten er det program, der altid bliver brugt. */
+  star(m, program, short = false) {
+    const mine = m.program === program;
+    const text = this.t(mine ? "isFavourite" : "makeFavourite");
+    return `<button class="${short ? "x" : "btn"}" type="button" data-act="favourite" data-id="${esc(m.id)}" data-program-id="${esc(mine ? "" : program)}" aria-pressed="${mine}" ${short ? `aria-label="${text}: ${esc(this.program(m, program))}" title="${text}"` : ""}>${mine ? "★" : "☆"}${short ? "" : ` ${text}`}</button>`;
+  }
+
+  async favourite(id, program) {
+    if (!(await this.do("favourite", { id, program }))) return;
+    delete this.chosen[id];
+    this.again();
+    this.toast(program ? say(this.lang, "favouriteSet", { name: this.program(this.machine(id), program) }) : say(this.lang, "favouriteOff"));
+  }
+
+  /** Hvilken maskine det er, og hvor skønnet kommer fra. */
+  modelText(m) {
+    const { maker = "", model = "" } = m.control || {};
+    const name = [maker, model].filter(Boolean).join(" ");
+    const text = m.label ? this.t("fromLabel", { kwh: this.num(m.label, 1) }) : m.sheet ? this.t("fromSheet", { kwh: this.num(m.sheet.kwh, 3) }) : this.t("fromTypical");
+    return `<p class="sub">${name ? `<b>${esc(name)}</b><br>` : ""}${text}</p>`;
+  }
+
+  /** Alle programmer side om side: tid, strøm og pris. */
+  async compare(id) {
+    const m = this.machine(id);
+    const found = m && (await this.do("programs", { id }));
+    if (!found) return;
+    const show = () => {
+      const now = this.machine(id);
+      if (!now) return this.dialog.close();
+      const price = (n) => (n === null ? "–" : esc(this.money(n)));
+      const rows = [...found.programs].sort((a, b) => a.kwh - b.kwh);
+      return this.open(`${this.head(`📊 ${esc(now.name)}`)}${this.modelText(now)}
+        <div class="eat">${rows.map((r) => `<div class="prog"><div><b>${esc(this.program(now, r.program))}</b><small>${esc(this.hours(r.hours))} · ${r.measured ? "" : "ca. "}${esc(this.num(r.kwh))} kWh · ${this.t(r.measured ? "measured" : "estimated")}</small></div><div><b>${price(r.best)}</b><small>${this.t("priceNowIs", { cost: r.now === null ? "–" : this.money(r.now) })}</small></div>${this.star(now, r.program, true)}</div>`).join("")}</div>
+        <p class="sub">${this.t("compareHint")}</p><p class="err" role="alert"></p>`, show);
+    };
+    show();
+  }
+
+  async startAt(id, start) {
+    const m = this.machine(id);
+    if (!m || this.busy.has(id)) return;
+    this.busy.add(id);
+    this.again();
+    const answer = await this.do("run", { id, program: this.programOf(m), ...(start && { start }) });
+    this.busy.delete(id);
+    if (answer) delete this.chosen[id];
+    this.again();
+    if (answer) this.toast(answer.start ? say(this.lang, "willStart", { time: this.time(answer.start) }) : say(this.lang, "itRuns"));
+  }
+
+  /** Et andet program har andre priser. */
+  async reprice(id) {
+    const own = this.chosen[id];
+    const m = this.machine(id);
+    if (!m || !this.idle(m)) {
+      delete this.chosen[id];
+      return;
+    }
+    const found = await this.do("offer", { id, program: own.program, ready: this.input(m.ready) });
+    if (!found || this.chosen[id] !== own) return;
+    own.quick = found;
+    this.again();
+    const el = this.shadowRoot.querySelector(`[data-program="${id}"]`);
+    if (el && own.focus) el.focus();
+    own.focus = false;
+  }
+
+  /** Farverne og grænserne for elprisen. De gælder for hele huset. */
+  shades() {
+    const s = this.data.settings;
+    const look = getComputedStyle(this);
+    const shade = (key, i) => (s.colors[i] || look.getPropertyValue(`--${key}`).trim() || SHADES[i]);
+    const row = (key, i, more) => `<div class="shade"><input type="color" name="c_${key}" value="${esc(shade(key, i))}" aria-label="${this.t("shadeOf", { name: say(this.lang, key) })}"><div>${more}</div></div>`;
+    const limit = (name, key) => `<label>${this.t(key)}<input name="${name}" inputmode="decimal" placeholder="${this.t("byItself")}" value="${s[name] === null ? "" : this.plain(s[name])}"></label>`;
+    this.open(`${this.head(`🎨 ${this.t("shades")}`)}<form><p class="sub">${this.t("shadesHint")}</p>
+      ${row("cheap", 0, limit("cheap_to", "cheapTo"))}${row("normal", 1, `<b>${this.t("normal")}</b><br><small>${this.t("between")}</small>`)}${row("dear", 2, limit("dear_from", "dearFrom"))}
+      <p class="sub">${this.t("limitsHint")}</p>
+      <p class="err" role="alert"></p><div class="acts"><button class="btn go">${this.t("save")}</button><button class="btn" type="button" data-act="auto-shades">${this.t("resetShades")}</button></div></form>`);
+    const before = ["cheap", "normal", "dear"].map(shade);
+    this.onSave = async (data) => {
+      const colors = ["cheap", "normal", "dear"].map((key) => data.get(`c_${key}`));
+      // Er farverne ikke rørt, så følger de stadig udseendet
+      const same = !s.colors.length && colors.every((c, i) => c.toLowerCase() === before[i].toLowerCase());
+      if (await this.do("settings", { settings: { colors: same ? [] : colors, cheap_to: data.get("cheap_to"), dear_from: data.get("dear_from") } })) this.dialog.close();
+    };
+  }
+
   buttons(m) {
+    if (this.idle(m)) return this.quick(m);
     const state = m.control && m.control.state;
     if (["run", "pause"].includes(state) && m.control.stop) {
       const silent = (on) => `<button class="btn" data-act="silent" data-on="${on}" data-id="${esc(m.id)}">${on ? "🔇" : "🔊"} ${this.t(on ? "silentOn" : "silentOff")}</button>`;
@@ -400,7 +586,8 @@ class Base extends HTMLElement {
     if (!m) return;
     const c = m.control;
     const programs = c ? c.programs : [];
-    const chosen = programs.includes(m.program) ? m.program : c && programs.includes(c.program) ? c.program : programs[0];
+    const mine = this.chosen[id] && this.chosen[id].program;
+    const chosen = programs.includes(mine) ? mine : programs.includes(m.program) ? m.program : c && programs.includes(c.program) ? c.program : programs[0];
     const ready = m.ready === null ? "" : this.input(m.ready);
     const opt = (value, icon, key, more = "") => `<label><input type="radio" name="when" value="${value}"><span><b>${icon} ${this.t(key)}</b><small id="w_${value}"></small></span>${more}</label>`;
     this.open(`${this.head(`${KINDS[m.kind][0]} ${esc(m.name)}`)}<form>
@@ -434,21 +621,9 @@ class Base extends HTMLElement {
     const fill = () => {
       const before = pick();
       const names = this.t("parts").split(", ");
-      const icons = ["🌙", "🌅", "☕", "☀️", "🌆"];
-      const best = new Map();
-      const place = (start) => {
-        const hour = Number(this.clock24(start).slice(0, 2));
-        const part = hour < 6 ? 0 : hour < 10 ? 1 : hour < 12 ? 2 : hour < 18 ? 3 : 4;
-        return [`${new Date(start).toLocaleDateString("sv", this.zone())} ${part}`, part];
-      };
-      for (const x of offer.times) {
-        const [key, part] = place(x.start);
-        if (!best.has(key) || x.cost < best.get(key).cost - 1e-9) best.set(key, { ...x, part });
-      }
-      if (offer.best) best.delete(place(offer.best.start)[0]); // står allerede øverst
-      const rows = [...best.values()];
+      const rows = offer.parts;
       form.querySelector("#other").hidden = !rows.length;
-      form.querySelector("#parts").innerHTML = rows.map((x) => `<label><input type="radio" name="when" value="${esc(x.start)}"><span><b>${icons[x.part]} ${names[x.part]}</b><small>${esc(line(x))}</small></span></label>`).join("");
+      form.querySelector("#parts").innerHTML = rows.map((x) => `<label><input type="radio" name="when" value="${esc(x.start)}"><span><b>${PARTS[x.part]} ${names[x.part]}</b><small>${esc(line(x))}</small></span></label>`).join("");
       if (!form.querySelector('[name="when"]:checked')) (radio(before) || radio("best")).checked = true;
       const costs = offer.times.map((x) => x.cost);
       const [low, high] = [Math.min(...costs), Math.max(...costs)];
@@ -528,11 +703,13 @@ class Base extends HTMLElement {
 
   card(m) {
     const { usual } = m;
+    // Tid og forbrug hører til det valgte program
+    const { hours, kwh } = this.idle(m) ? (this.chosen[m.id] || {}).quick || m.quick : usual;
     const how = m.meter ? (usual.measured ? say(this.lang, "measuredRuns", { n: usual.measured }) : say(this.lang, "learning")) : say(this.lang, "estimated");
     return `<div class="machine"><div class="top"><span class="ico" aria-hidden="true">${KINDS[m.kind][0]}</span>
-        <div class="t"><b>${esc(m.name)}</b><small>${m.meter ? "📟 " : ""}${esc(this.hours(usual.hours))} · ${esc(this.num(usual.kwh))} kWh · ${esc(how)}</small></div>
+        <div class="t"><b>${esc(m.name)}</b><small>${m.meter ? "📟 " : ""}${esc(this.hours(hours))} · ${esc(this.num(kwh))} kWh · ${esc(how)}</small></div>
         ${this.admin && this.edits ? `<button class="x" data-act="edit-machine" data-id="${esc(m.id)}" aria-label="${this.t("editMachine")}">✏️</button>` : ""}</div>
-      ${this.odd(m)}${this.low(m)}<div class="best">${this.bestText(m)}</div>${this.buttons(m)}</div>`;
+      ${this.odd(m)}${this.low(m)}${this.idle(m) ? "" : `<div class="best">${this.bestText(m)}</div>`}${this.buttons(m)}</div>`;
   }
 
   /** Søjler time for time. Et tryk viser prisen, så farven aldrig er det eneste, der siger noget. */
@@ -601,6 +778,7 @@ class Base extends HTMLElement {
     const color = Array.isArray(own.color) ? `#${own.color.map((n) => Number(n).toString(16).padStart(2, "0")).join("")}` : own.color;
     dress(this, { ...look, ...(color ? { color } : {}), ...(this.dark && !look.tone ? { tone: "dark" } : {}) }, "--wm");
     this.dataset.levels = own.levels || look.levels || "";
+    this.paint();
     if (this.designed !== look.design) {
       this.designed = look.design;
       if (this._hass) this.draw();
@@ -610,7 +788,7 @@ class Base extends HTMLElement {
   looks() {
     const n = this.lang;
     const list = (rows) => rows.map(([v, da, en]) => [v, n ? en : da]);
-    openLook(this._hass, "wattmate", { accent: "#8a5a00", more: [{ key: "design", label: say(n, "design"), options: list(DESIGNS.map(([k, ...names]) => [k === "bars" ? "" : k, ...names])) }, { key: "levels", label: say(n, "levels"), options: list(LEVELS) }] });
+    openLook(this._hass, "wattmate", { accent: "#8a5a00", more: [{ key: "design", label: say(n, "design"), options: list(DESIGNS.map(([k, ...names]) => [k === "bars" ? "" : k, ...names])) }, ...(this.data && this.data.settings.colors.length ? [] : [{ key: "levels", label: say(n, "levels"), options: list(LEVELS) }])] });
   }
 
   /** Tegn det, der er fremme, igen. */
@@ -628,6 +806,16 @@ class Base extends HTMLElement {
 class WattMatePanel extends Base {
   tab = "now";
   edits = true;
+  usage = null; // brugt strøm, hentet når fanen bliver åbnet, og så hvert femte minut
+  usageAt = 0;
+
+  async loadUsage() {
+    this.usageAt = Date.now();
+    const found = await this.do("usage");
+    this.usageFailed = !found;
+    if (found) this.usage = found;
+    if (this.tab === "usage") this.draw();
+  }
 
   set narrow(value) {
     this._narrow = value;
@@ -636,12 +824,13 @@ class WattMatePanel extends Base {
 
   draw() {
     if (!this._hass) return;
-    const body = !this.data ? `<div class="empty">${this.t(this.failed ? "off" : "loading")}</div>` : this.tab === "now" ? this.overview() : this.history();
+    const body = !this.data ? `<div class="empty">${this.t(this.failed ? "off" : "loading")}</div>` : this.tab === "now" ? this.overview() : this.tab === "usage" ? usageView(this) : this.history();
+    if (this.data && this.tab === "usage" && Date.now() - this.usageAt > 3e5) this.loadUsage();
     this.main.innerHTML = `<div class="page"><header>
         <button data-act="menu" aria-label="${this.t("menu")}">☰</button><h1>⚡ WattMate</h1>
         <button data-act="hub" aria-label="${esc(hubTitle(this._hass))}" title="${esc(hubTitle(this._hass))}">✨</button>
         <button data-act="look" aria-label="${esc(lookTitle(this._hass))}" title="${esc(lookTitle(this._hass))}">🎨</button>${this.data && this.admin ? `<button data-act="settings" aria-label="${this.t("settings")}">⚙️</button>` : ""}</header>
-      <nav>${["now", "history"].map((k) => `<button class="${this.tab === k ? "on" : ""}" data-act="tab" data-id="${k}" aria-pressed="${this.tab === k}">${this.t(k)}</button>`).join("")}</nav>
+      <nav>${["now", "usage", "history"].map((k) => `<button class="${this.tab === k ? "on" : ""}" data-act="tab" data-id="${k}" aria-pressed="${this.tab === k}">${this.t(k)}</button>`).join("")}</nav>
       <main>${body}</main></div>`;
     const split = this.main.querySelector("[data-split]");
     if (split) split.addEventListener("toggle", () => (this.split = split.open));
@@ -656,7 +845,7 @@ class WattMatePanel extends Base {
     const { machines, settings } = this.data;
     const ask = this.admin ? "" : `<p class="sub">${this.t("askAdmin")}</p>`;
     if (!settings.price) return `<div class="empty"><div class="ico">⚡</div><p>${this.t("noSource")}</p>${ask || `<div class="acts" style="justify-content:center">${this.danish ? `<button class="btn go" data-act="deal">🇩🇰 ${this.t("findDeal")}</button>` : ""}<button class="btn ${this.danish ? "" : "go"}" data-act="settings">${this.t("choosePrice")}</button></div>`}</div>`;
-    return `${priceView(this, this.look.design || "bars")}${this.suggest()}
+    return `${priceView(this, this.look.design || "bars")}${daysView(this)}${this.suggest()}
       ${this.data.paused ? `<div class="best">🧳 ${this.t("pausedTrip")}</div>` : ""}<h2>${this.t("machines")}</h2>${this.admin ? this.data.found.map((x) => `<div class="machine"><div class="top"><span class="ico" aria-hidden="true">${KINDS[x.kind][0]}</span><div class="t"><b>${esc(x.name)}</b><small>${this.t("foundOwn")}</small></div></div><div class="acts"><button class="btn go" data-act="add-found" data-id="${esc(x.id)}">＋ ${this.t("addThis")}</button></div></div>`).join("") : ""}${machines.map((m) => this.card(m)).join("") || (this.admin && this.data.found.length ? "" : `<div class="empty">${this.t("noMachines")}${ask}</div>`)}
       ${this.admin ? `<div class="acts"><button class="btn go" data-act="new-machine">＋ ${this.t("addMachine")}</button></div>` : ""}`;
   }
@@ -687,11 +876,16 @@ class WattMatePanel extends Base {
       this.tab = id;
       this.draw();
     } else if (act === "settings") this.settings();
+    else if (act === "usage-add") usageAdd(this);
+    else if (act === "usage-choose") usageForm(this);
     else if (act === "hub") openHub(this._hass);
     else if (act === "new-machine") this.machineForm({});
     else if (act === "add-found") {
       const x = this.data.found.find((row) => row.id === id);
-      if (x) this.machineForm({ kind: x.kind, name: x.name, starter: x.id });
+      if (x) {
+        el.disabled = true;
+        this.do("machine", { machine: { kind: x.kind, name: x.name, starter: x.id, tell: true } }).then((ok) => (ok ? this.toast(say(this.lang, "added")) : (el.disabled = false)));
+      }
     } else if (act === "edit-machine") this.machineForm(this.machine(id));
     else if (act === "test") this.test(el);
     else if (act === "backup") this.backup();
@@ -808,6 +1002,7 @@ class WattMatePanel extends Base {
       <label>📟 ${this.t("meter")}<select name="meter">${this.options([["", say(this.lang, "noMeter")], ...lost], m.meter || "")}<optgroup label="${this.t("byWatts")}">${this.options(watts, m.meter)}</optgroup><optgroup label="${this.t("byKwh")}">${this.options(kwh, m.meter)}</optgroup></select></label>
       <small id="how"></small>
       <div class="two">${this.field("hours", m.hours, 'inputmode="decimal"')}${this.field("kwh", m.kwh, 'inputmode="decimal"')}</div>
+      <div id="energy">${isNew ? "" : this.modelText(m)}${this.field("label", m.label ? this.plain(m.label, 1) : "", 'inputmode="decimal"')}<small>${this.t("labelHint")}</small></div>
       <div id="car"><label>🔋 ${this.t("battery")}<select name="battery">${this.options([["", say(this.lang, "none")], ...this.entities(m.battery, (s) => /^(sensor|number|input_number)\./.test(s.entity_id) && unit(s) === "%")], m.battery || "")}</select></label><small>${this.t("batteryHint")}</small>
         <div class="two">${this.field("size", m.size ? this.plain(m.size) : "", 'inputmode="decimal"')}${this.field("power", m.power ? this.plain(m.power) : "", 'inputmode="decimal"')}</div>
         ${this.field("target", this.plain(m.target || 80, 0), 'type="number" min="10" max="100"')}</div>
@@ -852,6 +1047,7 @@ class WattMatePanel extends Base {
       this.dialog.querySelector("#autohow").textContent = say(this.lang, mine ? "autoOwn" : "autoOther");
       metered();
       part("#car", f.kind.value === "car");
+      part("#energy", ["dishwasher", "washer", "dryer"].includes(f.kind.value));
     };
     let named = !isNew || !!m.name;
     const kind = () => {
@@ -1077,7 +1273,7 @@ class WattMateCard extends Base {
     if (!this._hass) return;
     const { title, design, machines } = this.config || {};
     const body = this.data && `${priceView(this, design || this.look.design || "number")}
-      ${machines === false ? "" : this.data.machines.slice(0, 6).map((m) => `<div class="row"><span class="ico" aria-hidden="true">${KINDS[m.kind][0]}</span><div class="t"><b>${esc(m.name)}</b><small>${this.bestText(m)}</small></div>${this.buttons(m)}</div>`).join("")}`;
+      ${machines === false ? "" : this.data.machines.slice(0, 6).map((m) => `<div class="row"><span class="ico" aria-hidden="true">${KINDS[m.kind][0]}</span><div class="t"><b>${esc(m.name)}</b>${this.idle(m) ? "" : `<small>${this.bestText(m)}</small>`}</div>${this.buttons(m)}</div>`).join("")}`;
     this.main.innerHTML = `<ha-card><h2 style="margin:0 0 6px"><button class="link" data-act="page">⚡ ${esc(title || "WattMate")}</button></h2>${body || this.t(this.failed ? "off" : "loading")}</ha-card>`;
   }
 
@@ -1124,7 +1320,7 @@ class WattMateHome extends Base {
     const draw = () => {
       const top = this.dialog.scrollTop;
       const { machines } = this.data;
-      this.open(`${this.head(`⚡ ${this.t("homeTitle")}`)}<div class="page plain">${this.data.settings.price ? priceView(this, this.look.design || "bars") : ""}${this.eaters()}${machines.length ? `<h2>${this.t("machines")}</h2>` : ""}${machines.map((m) => this.card(m)).join("")}</div><div class="acts"><button class="btn" data-act="page">${this.t("openApp")}</button><button class="btn" data-act="look">🎨 ${esc(lookTitle(this._hass))}</button></div>`, draw);
+      this.open(`${this.head(`⚡ ${this.t("homeTitle")}`)}<div class="page plain">${this.data.settings.price ? priceView(this, this.look.design || "bars") + daysView(this) : ""}${this.eaters()}${machines.length ? `<h2>${this.t("machines")}</h2>` : ""}${machines.map((m) => this.card(m)).join("")}</div><div class="acts"><button class="btn" data-act="page">${this.t("openApp")}</button><button class="btn" data-act="look">🎨 ${esc(lookTitle(this._hass))}</button></div>`, draw);
       this.dialog.scrollTop = top;
     };
     draw();

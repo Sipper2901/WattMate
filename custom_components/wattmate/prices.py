@@ -99,10 +99,12 @@ class Prices:
         slots: Mapping[datetime, float] | None = None,
         sun: Mapping[datetime, float] | None = None,  # kWh til overs i hvert kvarter
         sell: float = 0.0,  # det, man får for en kWh, der bliver sendt ud på nettet
+        limits: tuple[float | None, float | None] = (None, None),  # (billig til, dyr fra)
     ) -> None:
         self.slots = dict(sorted((slots or {}).items()))
         self.sun = dict(sun or {})
         self.sell = sell
+        self.limits = limits
         self.busy: dict[datetime, float] = {}  # kWh, andre maskiner bruger i kvarteret
         self.cap = 0.0  # så mange kW må der højst bruges på én gang. 0 = lige meget
         self._starts = list(self.slots)
@@ -175,11 +177,21 @@ class Prices:
         return sum(rows) / len(rows) if rows else None
 
     def level(self, when: datetime, zone: tzinfo, price: float | None = None) -> str | None:
-        """ "cheap", "normal" eller "dear" i forhold til resten af dagen."""
+        """ "cheap", "normal" eller "dear": efter ens egne grænser, ellers resten af dagen."""
         rows = self.day(when, zone)
         price = self.at(when) if price is None else price
         if price is None or not rows:
             return None
+        cheap, dear = self.limits
+        own = self._by_day(price, rows) if None in self.limits else ""
+        if price <= cheap if cheap is not None else own == "cheap":
+            return "cheap"
+        if price >= dear if dear is not None else own == "dear":
+            return "dear"
+        return "normal"
+
+    @staticmethod
+    def _by_day(price: float, rows: list[float]) -> str:
         # Er dagen næsten flad, er ingen tid rigtig billig
         if max(rows) - min(rows) < 0.1 * max(abs(sum(rows) / len(rows)), 0.01):
             return "normal"

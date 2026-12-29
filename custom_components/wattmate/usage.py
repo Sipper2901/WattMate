@@ -1,0 +1,281 @@
+"""Brugt strøm i kWh og penge, for hele huset og for hver enhed med en måler.
+
+Tallene kommer fra Home Assistants egen statistik, som gemmer hver måler time for time. Derfor er
+de der også for en enhed, der først bliver vist senere, og for tiden før WattMate."""
+
+from __future__ import annotations
+
+import asyncio
+import re
+from collections.abc import Iterable, Mapping
+from datetime import UTC, date, datetime, timedelta
+from typing import Any
+
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
+
+from .book import EACH, PERIODS
+from .const import DOMAIN
+
+HOUR = 3600
+ENERGY, POWER = ("Wh", "kWh", "MWh"), ("W", "kW", "MW")
+UNITS = {"energy": "kWh", "power": "kW"}
+ROLLING = {"day": 1, "week": 7, "month": 30}  # dage
+CALENDAR = {"quarter": 3, "half": 6, "year": 12}  # måneder
+# Tællere, der begynder forfra, er et dårligere gæt end enhedens samlede forbrug
+SHORT = re.compile(
+    r"today|yesterday|daily|week|month|year|hour|i_dag|i_gaar|i_gar|dogn|maaned|maned|seneste|last"
+)
+
+type Hours = dict[float, float]  # {timens start: kWh}
+
+
+def starts(now: datetime) -> dict[str, float]:
+    """Hvornår hver periode begynder. now er lokal tid."""
+    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    out = {"today": midnight.timestamp()}
+    for key, days in ROLLING.items():
+        out[key] = now.timestamp() - days * 24 * HOUR
+    for key, months in CALENDAR.items():
+        year, month = divmod(now.year * 12 + now.month - 1 - months, 12)
+        last = (date(year + (month + 1) // 12, (month + 1) % 12 + 1, 1) - timedelta(days=1)).day
+        out[key] = now.replace(year=year, month=month + 1, day=min(now.day, last)).timestamp()
+    return out
+
+
+def total(hours: Hours, prices: Mapping[float, float], start: float) -> dict[str, float | None]:
+    """kWh og penge fra et tidspunkt til nu. missing = kWh, hvor prisen ikke kendes."""
+    kwh = cost = missing = 0.0
+    for hour, used in hours.items():
+        part = min(1.0, (hour + HOUR - start) / HOUR)  # den første time er kun delvis med
+        if part <= 0:
+            continue
+        kwh += used * part
+        price = prices.get(hour)
+        if price is None:
+            missing += used * part
+        else:
+            cost += used * part * price
+    known = kwh == 0 or missing < kwh
+    return {
+        "kwh": round(kwh, 3),
+        "cost": round(cost, 2) if known else None,
+        "missing": round(missing, 3),
+    }
+
+
+def summary(hours: Hours, prices: Mapping[float, float], now: datetime) -> dict[str, Any]:
+    """Alle perioder for én måler, og hvornår dens data begynder."""
+    first = min(hours, default=None)
+    begin = starts(now)
+    return {
+        "from": first and datetime.fromtimestamp(first, UTC).isoformat(),
+        "periods": {
+            key: {
+                **total(hours, prices, begin[key]),
+                # Er der data for hele perioden? En time fra eller til er lige meget
+                "full": first is not None and first <= begin[key] + HOUR,
+            }
+            for key in PERIODS
+        },
+    }
+
+
+@callback
+def candidates(hass: HomeAssistant, used: Iterable[str]) -> list[dict[str, Any]]:
+    """Målere, der kan tilføjes. best er det bedste valg for en enhed, der ikke er med endnu."""
+    used, entities, devices = set(used), er.async_get(hass), dr.async_get(hass)
+
+    def device_of(entity: str) -> str | None:
+        return row.device_id if (row := entities.async_get(entity)) else None
+
+    taken = {d for e in used if (d := device_of(e))}
+    rows, best = [], {}
+    for state in hass.states.async_all("sensor"):
+        unit, kind = (state.attributes.get(k) for k in ("unit_of_measurement", "state_class"))
+        energy = unit in ENERGY and kind in ("total", "total_increasing")
+        if state.entity_id in used or not (energy or (unit in POWER and kind == "measurement")):
+            continue
+        key = device_of(state.entity_id)
+        device = devices.async_get(key) if key else None
+        name = (device.name_by_user or device.name) if device else None
+        row = {"id": state.entity_id, "name": state.name, "device": name or "", "best": False}
+        rows.append(row)
+        if key and key not in taken:
+            try:
+                size = float(state.state)
+            except ValueError:
+                size = -1.0
+            score = (energy, not SHORT.search(state.entity_id), size)
+            if key not in best or score > best[key][0]:
+                best[key] = (score, row)
+    for _, row in best.values():
+        row["best"] = True
+    return sorted(rows, key=lambda r: (not r["best"], (r["device"] or r["name"]).casefold()))
+
+
+async def energy_overview(hass: HomeAssistant) -> tuple[list[str], list[str], list[dict[str, str]]]:
+    """Fra Home Assistants energi-overblik: husets målere, deres udgift og enhederne."""
+    if "energy" not in hass.config.components:
+        return [], [], []
+    from homeassistant.components.energy.data import async_get_manager  # noqa: PLC0415
+
+    data: Any = (await async_get_manager(hass)).data or {}
+    known = (hass.data.get("energy") or {}).get("cost_sensors") or {}
+    grid, costs = [], []
+    for source in data.get("energy_sources", []):
+        if source.get("type") != "grid":
+            continue
+        for row in (source, *(source.get("flow_from") or [])):
+            if meter := row.get("stat_energy_from"):
+                grid.append(meter)
+                if cost := row.get("stat_cost") or known.get(meter):
+                    costs.append(cost)
+    # Mangler udgiften for en af målerne, kan prisen ikke regnes ud
+    costs = costs if len(costs) == len(grid) else []
+    devices = [
+        {"id": row["stat_consumption"], "name": str(row.get("name") or "")}
+        for row in data.get("device_consumption", [])
+        if row.get("stat_consumption")
+    ]
+    return grid, costs, devices
+
+
+class Usage:
+    """Læser statistikken. Hele timer ændrer sig ikke, så de huskes til næste gang."""
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        self.hass = hass
+        self._hours: dict[str, Hours] = {}
+        self._day: date | None = None
+        self._lock = asyncio.Lock()
+
+    async def _ask(self, ids: set[str], start: float, period: str) -> dict[str, list[Any]]:
+        from homeassistant.components.recorder import get_instance  # noqa: PLC0415
+        from homeassistant.components.recorder.statistics import (  # noqa: PLC0415
+            statistics_during_period,
+        )
+
+        return await get_instance(self.hass).async_add_executor_job(
+            statistics_during_period,
+            self.hass,
+            datetime.fromtimestamp(start, UTC),
+            None,
+            ids,
+            period,
+            UNITS,
+            {"change", "mean"},
+        )
+
+    async def hours(self, ids: Iterable[str], now: datetime) -> dict[str, Hours]:
+        """{måler: {time: kWh}} for det seneste år. En pris-sensor giver timens gennemsnit."""
+        ids = {i for i in ids if i}
+        if not ids or "recorder" not in self.hass.config.components:
+            return {}
+        this_hour = now.timestamp() // HOUR * HOUR
+        async with self._lock:
+            if self._day != now.date():  # én gang om dagen læses alt, så rettelser kommer med
+                self._day, self._hours = now.date(), {}
+            begin = starts(now)["year"] // HOUR * HOUR
+            new = ids - self._hours.keys()
+            for group, start in ((new, begin), (ids - new, this_hour - 3 * HOUR)):
+                if not group:
+                    continue
+                found = await self._ask(group, start, "hour")
+                for key in group:
+                    self._hours.setdefault(key, {}).update(
+                        {r["start"]: v for r in found.get(key, []) if (v := _value(r)) is not None}
+                    )
+            out = {key: dict(self._hours[key]) for key in ids}
+        # Timen, der er i gang, og den før, hvis den ikke er gjort op endnu
+        recent = await self._ask(ids, this_hour - HOUR, "5minute")
+        for key in ids:
+            fresh: dict[float, list[float]] = {}
+            for row in recent.get(key, []):
+                if (value := _value(row)) is not None:
+                    part = value if row.get("change") is not None else value / 12
+                    fresh.setdefault(row["start"] // HOUR * HOUR, []).append(part)
+            for hour, parts in fresh.items():
+                out[key].setdefault(hour, sum(parts))
+        return out
+
+
+def _value(row: Mapping[str, Any]) -> float | None:
+    """kWh i perioden. En måler af watt har et gennemsnit i stedet for en ændring."""
+    if (change := row.get("change")) is not None:
+        return max(0.0, change)  # en tæller, der er skiftet ud, har ikke brugt minus
+    return row.get("mean")
+
+
+def add(rows: Iterable[Hours]) -> Hours:
+    """Flere målere lagt sammen."""
+    out: Hours = {}
+    for hours in rows:
+        for hour, kwh in hours.items():
+            out[hour] = out.get(hour, 0) + kwh
+    return out
+
+
+@callback
+def price_sensor(hass: HomeAssistant) -> str:
+    """Vores egen sensor med prisen nu. Dens statistik er prisen, som den var i hver time."""
+    return er.async_get(hass).async_get_entity_id("sensor", DOMAIN, "price") or ""
+
+
+def past_prices(
+    own: Hours, slots: Mapping[datetime, float], spent: Hours, used: Hours
+) -> dict[float, float]:
+    """Prisen i hver time: den, WattMate viste, og før det energi-overblikkets udgift pr. kWh."""
+    out = {h: cost / used[h] for h, cost in spent.items() if used.get(h, 0) > 0.01}
+    known: dict[float, list[float]] = {}
+    for when, price in slots.items():
+        known.setdefault(when.timestamp() // HOUR * HOUR, []).append(price)
+    out.update({h: sum(p) / len(p) for h, p in known.items()})
+    out.update(own)
+    return out
+
+
+def merge(chosen: list[dict[str, Any]], found: list[dict[str, str]]) -> list[dict[str, Any]]:
+    """Enhederne fra energi-overblikket kommer med af sig selv, til de bliver slået fra."""
+    known = {m["id"] for m in chosen}
+    return [*chosen, *({**f, "show": True} for f in found if f["id"] not in known)]
+
+
+async def overview(
+    usage: Usage,
+    settings: Mapping[str, Any],
+    house: str,
+    slots: Mapping[datetime, float],
+    now: datetime,
+) -> dict[str, Any]:
+    """Alt til siden med forbrug. Også det, der er slået fra, så det er klar med det samme."""
+    hass = usage.hass
+    grid, costs, devices = await energy_overview(hass)
+    grid = grid or [house] * bool(house)
+    meters = merge(settings["meters"], devices)
+    own = price_sensor(hass)
+    found = await usage.hours([*grid, *costs, own, *(m["id"] for m in meters)], now)
+    whole = add(found.get(g, {}) for g in grid)
+    spent = add(found.get(c, {}) for c in costs)
+    prices = past_prices(_sensor_only(found.get(own, {}), now), slots, spent, whole)
+    rows = []
+    for meter in meters:
+        state = hass.states.get(meter["id"])
+        name = meter["name"] or (state.name if state else meter["id"])
+        rows.append({**meter, "name": name, **summary(found.get(meter["id"], {}), prices, now)})
+    return {
+        "house": summary(whole, prices, now) if grid else None,
+        "meters": sorted(rows, key=lambda r: -r["periods"]["month"]["kwh"]),
+        "other": candidates(hass, [*grid, *(m["id"] for m in meters)]),
+        "periods": {"house": settings["periods_house"], "each": settings["periods_each"]},
+        "all": {"house": list(PERIODS), "each": list(EACH)},
+        "now": now.astimezone(dt_util.UTC).isoformat(),
+    }
+
+
+def _sensor_only(own: Hours, now: datetime) -> Hours:
+    """Prisen for timer, der er slut. De nyeste er lagt sammen af stykker og passer ikke."""
+    last = now.timestamp() // HOUR * HOUR - HOUR
+    return {h: p for h, p in own.items() if h < last}

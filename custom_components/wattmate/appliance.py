@@ -89,6 +89,7 @@ def status(hass: HomeAssistant, starter: str) -> dict[str, Any]:
 
     now = value("state")
     out: dict[str, Any] = {
+        **model(hass, starter),
         "state": now,
         "remote": None if value("remote") is None else value("remote") == "on",
         "program": value("program"),
@@ -121,12 +122,25 @@ def status(hass: HomeAssistant, starter: str) -> dict[str, Any]:
 
 
 @callback
+def model(hass: HomeAssistant, starter: str) -> dict[str, str]:
+    """Mærke og modelnummer, som maskinen selv melder dem."""
+    device = dr.async_get(hass).async_get(starter.removeprefix(APPLIANCE))
+    return {
+        "maker": (device and device.manufacturer) or "",
+        "model": (device and device.model) or "",
+    }
+
+
+@callback
 def plain(hass: HomeAssistant, machine: dict[str, Any]) -> dict[str, Any]:
     """Det samme for andre mærker, hvor Home Assistant selv tænder på det rigtige tidspunkt."""
     starter = hass.states.get(machine["starter"])
     chooser = hass.states.get(machine["chooser"])
     ready = starter is not None and starter.state != "unavailable"
+    # En stikkontakt er ikke maskinen, men en liste med programmer hører til den selv
+    row = er.async_get(hass).async_get(machine["chooser"]) if machine["chooser"] else None
     return {
+        **model(hass, (row and row.device_id) or ""),
         "state": "run" if machine["run"] else "ready" if ready else None,
         "remote": None,
         "program": None if chooser is None or chooser.state in GONE else chooser.state,
