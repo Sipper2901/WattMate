@@ -164,6 +164,7 @@ class Base extends HTMLElement {
     });
     this.shadowRoot.addEventListener("toggle", (e) => {
       if ("hours" in e.target.dataset) this.allHours = e.target.open;
+      if ("split" in e.target.dataset) this.split = e.target.open;
     }, true);
     this.dialog.addEventListener("close", () => {
       this.view = null;
@@ -849,8 +850,6 @@ class WattMatePanel extends Base {
         <button data-act="look" aria-label="${esc(lookTitle(this._hass))}" title="${esc(lookTitle(this._hass))}">🎨</button>${this.data && this.admin ? `<button data-act="settings" aria-label="${this.t("settings")}">⚙️</button>` : ""}</header>
       <nav>${["now", "usage", "history"].map((k) => `<button class="${this.tab === k ? "on" : ""}" data-act="tab" data-id="${k}" aria-pressed="${this.tab === k}">${this.t(k)}</button>`).join("")}</nav>
       <main>${body}</main></div>`;
-    const split = this.main.querySelector("[data-split]");
-    if (split) split.addEventListener("toggle", () => (this.split = split.open));
   }
 
   get danish() {
