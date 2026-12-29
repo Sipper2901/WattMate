@@ -926,7 +926,7 @@ class WattMate:
                     blocking=True,
                     return_response=True,
                 )
-            except HomeAssistantError as err:
+            except Exception as err:  # en andens integration må ikke stoppe os
                 _LOGGER.debug("Nord Pool svarede ikke for %s: %s", day, err)
                 continue
             rows = read({"prices": (answer or {}).get(area)}, "kr/MWh", self.zone)
@@ -1446,7 +1446,7 @@ class WattMate:
             await self.hass.services.async_call(
                 domain, action, {"entity_id": entity}, blocking=domain != "script"
             )
-        except HomeAssistantError as err:
+        except Exception as err:  # en andens integration må ikke stoppe os
             _LOGGER.warning("%s kunne ikke startes: %s", entity, err)
             return False
         return True
@@ -1459,14 +1459,14 @@ class WattMate:
             await self.hass.services.async_call(
                 appliance.DOMAIN, action, {"device_id": device, **data}, blocking=True
             )
-        except HomeAssistantError as err:
+        except Exception as err:  # en andens integration må ikke stoppe os
             _LOGGER.warning("%s tog ikke imod %s: %s", machine["name"], action, err)
             raise BookError("machine") from err
 
     async def _call(self, domain: str, action: str, data: dict[str, Any]) -> None:
         try:
             await self.hass.services.async_call(domain, action, data, blocking=True)
-        except HomeAssistantError as err:
+        except Exception as err:  # en andens integration må ikke stoppe os
             _LOGGER.warning("%s kunne ikke bruges: %s", data["entity_id"], err)
             raise BookError("machine") from err
 
