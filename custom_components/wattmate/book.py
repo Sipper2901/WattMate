@@ -82,6 +82,7 @@ SETTINGS: dict[str, Any] = {
     "price": "", "tomorrow": "", "vat": 0.0, "extra": 0.0, "tariffs": [], "deal": None,
     "phones": [], "morning": None, "house": "", "voice": True,
     "solar": True, "sell": 0.0, "base": 300.0,  # egen sol, og hvad huset altid bruger i watt
+    "fees": 0.0,  # faste beløb pr. måned ud over elaftalens, fx netselskabets abonnement
     "limit": 0.0,  # så mange kW må der højst bruges på én gang
     "cheap_to": None, "dear_from": None,  # egne grænser i kr. pr. kWh. None = efter dagen
     "meters": [],  # enheder på siden med forbrug: {"id", "name", "show"}
@@ -899,7 +900,7 @@ class Book:
         for name in ("voice", "solar"):
             if name in raw:
                 new[name] = raw[name] is True
-        for name, top in (("sell", 100), ("base", 20_000), ("limit", 100)):
+        for name, top in (("sell", 100), ("base", 20_000), ("limit", 100), ("fees", 10_000)):
             if name in raw:
                 new[name] = _number(raw[name], 0, top) or 0.0
         for name in ("cheap_to", "dear_from"):

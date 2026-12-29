@@ -1,0 +1,68 @@
+"""Strømligning og adressesøgningen, læst med appens egen kode."""
+
+import asyncio
+import json
+import sys
+import types
+import urllib.error
+import urllib.request
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from urllib.parse import urlencode
+
+# Kun de filer, der ikke kender Home Assistant, så det ikke skal installeres
+app = types.ModuleType("wattmate")
+app.__path__ = [str(Path(__file__).parents[1] / "custom_components/wattmate")]
+sys.modules["wattmate"] = app
+
+from wattmate import danish  # noqa: E402
+
+
+async def get(url: str, **ask: str):
+    head = {"User-Agent": "WattMate (+https://github.com/Sipper2901/WattMate)"}
+    request = urllib.request.Request(f"{url}?{urlencode(ask)}" if ask else url, headers=head)
+
+    def read():
+        try:
+            with urllib.request.urlopen(request, timeout=40) as answer:
+                return json.load(answer)
+        except urllib.error.HTTPError as err:
+            raise RuntimeError(f"HTTP {err.code}") from err
+
+    return await asyncio.to_thread(read)
+
+
+async def deals() -> str:
+    grids = danish.suppliers(await get(f"{danish.API}/suppliers"))
+    assert len(grids) > 10, f"kun {len(grids)} netselskaber"
+    firms = danish.companies(await get(f"{danish.API}/companies", region="DK1"))
+    products = [p for f in firms for p in f["products"]]
+    assert len(products) > 10, f"kun {len(products)} elaftaler"
+    assert any(p["surcharge"] for p in products), "ingen aftale har et tillæg"
+    assert any(p["monthly"] for p in products), "ingen aftale har et abonnement"
+    grid = next(g for g in grids if g["area"] == "DK1")
+    product = next(p for p in products if not p["fixed"])
+    start = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    ask = {"supplierId": grid["id"], "productId": product["id"], "forecast": "false"}
+    slots, parts = danish.prices(
+        await get(f"{danish.API}/prices", **ask, **{"from": f"{start:%Y-%m-%dT%H:%M:%S}.000Z"})
+    )
+    assert len(slots) >= 88, f"kun {len(slots)} kvarter med pris"
+    assert datetime.now(UTC) < max(slots) + timedelta(minutes=15), "prisen lige nu mangler"
+    for when, price in slots.items():
+        assert abs(sum(parts[when].values()) - price) < 0.01, f"delene passer ikke: {parts[when]}"
+        assert parts[when]["grid"] and parts[when]["tax"], f"en del mangler: {parts[when]}"
+    return f"{len(grids)} netselskaber, {len(products)} aftaler, {len(slots)} kvarter med pris"
+
+
+async def address() -> str:
+    ask = {"tekst": "Rådhuspladsen 1, 1550 København V", "maksimum": "5", "token": danish.TOKEN}
+    hits = danish.addresses(await get(f"{danish.ADDRESS}/soeg", **ask))
+    found = next((h for h in hits if h["id"]), None)
+    assert found, f"intet husnummer i {len(hits)} svar"
+    place = danish.point(await get(f"{danish.ADDRESS}/{found['id']}", token=danish.TOKEN))
+    assert place, "adressen har intet sted"
+    return f"fandt {found['name']}"
+
+
+CHECKS = {"Strømligning": deals, "Adressesøgningen": address}

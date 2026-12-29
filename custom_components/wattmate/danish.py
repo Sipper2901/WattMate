@@ -9,6 +9,7 @@ import math
 import re
 from collections.abc import Iterable
 from datetime import UTC, date, datetime, timedelta, tzinfo
+from difflib import SequenceMatcher
 from typing import Any
 
 from .prices import QUARTER
@@ -73,6 +74,47 @@ def companies(data: Any) -> list[dict[str, Any]]:
             products.sort(key=lambda p: p["name"].casefold())
             out.append({"name": name, "products": products})
     return sorted(out, key=lambda c: c["name"].casefold())
+
+
+def compare(firms: list[dict[str, Any]], deal: dict[str, Any], kwh: float) -> dict[str, Any]:
+    """De billigste aftaler med timepris, og hvad de koster mod ens egen med kwh om måneden.
+
+    Strømmen, nettet og afgifterne koster det samme hos alle, så forskellen er kun tillægget og
+    abonnementet. En fast pris kan ikke sammenlignes, for ingen kender timepriserne på forhånd."""
+    rows = [
+        {
+            "firm": c["name"],
+            "name": p["name"],
+            "surcharge": p["surcharge"],
+            "monthly": p["monthly"],
+            "cost": round(p["surcharge"] * kwh + p["monthly"], 2),
+            "id": p["id"],
+        }
+        for c in firms
+        for p in c["products"]
+        if not p["fixed"]
+    ]
+    known = {p["id"]: p for c in firms for p in c["products"]}
+    own = known.get(deal["product"])
+    fixed = own["fixed"] if own else deal["own"] is not None
+    mine = None
+    if own and not fixed:
+        mine = next(r for r in rows if r["id"] == own["id"])
+    elif not deal["product"]:  # aftalen er ikke på listen, men tillægget er skrevet
+        cost = round(deal["extra"] * kwh + deal["monthly"], 2)
+        mine = {"surcharge": deal["extra"], "monthly": deal["monthly"], "cost": cost}
+    out = {"kwh": round(kwh), "fixed": fixed, "mine": mine, "near": []}
+    others = sorted((r for r in rows if r is not mine), key=lambda r: (r["cost"], r["firm"]))
+    if deal["product"] and own is None:  # væk fra listen: er der en, der ligner, hos den samme?
+        old = deal["name"].casefold()
+        same = [r for r in others if old.startswith(f"{r['firm']} - ".casefold())]
+        same.sort(
+            key=lambda r: (
+                -SequenceMatcher(None, old, f"{r['firm']} - {r['name']}".casefold()).ratio()
+            )
+        )
+        out["near"] = same[:3]
+    return {**out, "best": [r for r in others if r not in out["near"]][:5]}
 
 
 def prices(data: Any) -> tuple[dict[datetime, float], dict[datetime, dict[str, float]]]:

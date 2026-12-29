@@ -267,6 +267,11 @@ async def test_dansk_elaftale(hass, entry, hass_ws_client, aioclient_mock, freez
 
     # Ikke på listen: eget tillæg lægges til. En fast pris sendes uden moms
     mate.book.set_settings({"vat": 25, "extra": 9})  # til en sensor. Det må ikke komme oven i
+    aioclient_mock.get(f"{api}/suppliers", json=[grid])
+    found = (await ask(ws, "compare"))["result"]  # intet målt forbrug, så et almindeligt hus
+    assert found["guess"] and found["kwh"] == 333 and found["best"] == []
+    assert found["mine"]["cost"] == 13  # 333 kWh med 3,9 øre
+    assert (await ask(ws, "usage"))["result"]["bill"] is None
     other = {"deal": {**deal, "product": "", "extra": "0,1"}}
     assert (await ask(ws, "deal", other))["success"]
     assert mate.prices.at(mate.now) == pytest.approx(0.631695)

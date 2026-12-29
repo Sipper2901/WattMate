@@ -42,6 +42,7 @@ NORDPOOL = "nordpool:"  # Home Assistants egen Nord Pool har ingen liste i senso
 POWER = {"W": 1, "kW": 1000, "MW": 1_000_000}
 ENERGY = {"Wh": 0.001, "kWh": 1, "MWh": 1000}
 KEEP = timedelta(days=2)
+USUAL = 4000 / 12  # kWh om måneden i et almindeligt hus, hvis ens eget forbrug ikke er målt
 POWER_UP = 5  # sekunder, fra maskinen tændes, til den tager imod et program
 ANSWER, TICK = 30, 1  # så mange gange, og med så mange sekunder imellem, bliver den spurgt
 SAY = {
@@ -1350,7 +1351,30 @@ class WattMate:
     async def used(self) -> dict[str, Any]:
         """Brugt strøm for huset og enhederne."""
         now = self.now.astimezone(self.zone)
-        return await overview(self.usage, self.book.settings, self.house, self.prices.slots, now)
+        settings = self.book.settings
+        deal = settings["deal"] if settings["price"] == danish.SOURCE else None
+        fees = settings["fees"] + (deal["monthly"] if deal else 0)
+        return await overview(self.usage, settings, self.house, self.prices.slots, fees, now)
+
+    async def compare_deals(self) -> dict[str, Any]:
+        """Ens elaftale mod de andre, regnet med husets forbrug de seneste 30 dage."""
+        deal = self.book.settings["deal"]
+        if not deal or self.book.settings["price"] != danish.SOURCE:
+            raise BookError("deal")
+        grids = danish.suppliers(await self._get(f"{danish.API}/suppliers"))
+        if not grids:
+            raise BookError("net")
+        area = next((g["area"] for g in grids if g["id"] == deal["supplier"]), None)
+        if area is None:
+            raise BookError("nogrid")
+        house = (await self.used())["house"]
+        kwh, guess = USUAL, True
+        if house and house["from"]:
+            days = (self.now - datetime.fromisoformat(house["from"])).total_seconds() / 86400
+            if days >= 3 and (used := house["periods"]["month"]["kwh"]) > 0:
+                kwh, guess = used * 30 / min(30, days), False
+        firms = (await self.firms(area))["companies"]
+        return {**danish.compare(firms, deal, kwh), "guess": guess}
 
     def _parts_of_day(
         self, times: list[dict[str, Any]], best: datetime | None

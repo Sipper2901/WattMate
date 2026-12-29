@@ -133,3 +133,27 @@ def test_nye_tariffer() -> None:
     assert danish.changes(days(31, {"state": 0.1395}), first, DK) == {}  # afrunding
     assert danish.changes(days(31, {"state": 0.13}, 30), first, DK) == {}  # kun en halv dag
     assert danish.changes({}, first, DK) == {}
+
+
+def test_sammenlign_aftaler() -> None:
+    def product(key, surcharge, monthly, fixed=False):
+        row = {"id": key, "name": key.upper(), "fixed": fixed, "ask": fixed}
+        return {**row, "surcharge": surcharge, "monthly": monthly}
+
+    firms = [
+        {"name": "Vind", "products": [product("a", 0.10, 30), product("fast", 0, 0, True)]},
+        {"name": "Sol", "products": [product("b", 0.0, 20), product("c", 0.2, 50)]},
+    ]
+    base = {"product": "a", "name": "Vind - A", "own": None, "extra": 0.0, "monthly": 30}
+    found = danish.compare(firms, base, 300)
+    assert found["mine"]["cost"] == 60 and not found["fixed"] and not found["near"]
+    assert [(r["name"], r["cost"]) for r in found["best"]] == [("B", 20), ("C", 110)]
+    # Ens eget tillæg, uden for listen
+    found = danish.compare(firms, {**base, "product": "", "name": "", "extra": 0.5}, 100)
+    assert found["mine"]["cost"] == 80 and len(found["best"]) == 3
+    # Væk fra listen: den, der ligner, hos det samme selskab
+    found = danish.compare(firms, {**base, "product": "vaek", "name": "Vind - A Plus"}, 100)
+    assert found["mine"] is None and [r["name"] for r in found["near"]] == ["A"]
+    assert [r["name"] for r in found["best"]] == ["B", "C"]
+    found = danish.compare(firms, {**base, "product": "fast", "own": 0.8}, 100)
+    assert found["fixed"] and found["mine"] is None and len(found["best"]) == 3

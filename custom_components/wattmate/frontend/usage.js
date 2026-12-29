@@ -29,6 +29,53 @@ const house = (app, { house: one, periods }) => {
   return `<div class="used">${tiles}</div><p class="sub">${app.t("u_costHint")}${missing ? ` ${app.t("u_missing", { kwh: app.num(missing, 1) })}` : ""}</p>`;
 };
 
+/** Regningen for måneden: strømmen time for time og de faste beløb. */
+const bill = (app, row) => {
+  if (!row) return "";
+  const { now, about, last, fees } = row;
+  const month = new Date(`${row.month}-15T12:00:00`).toLocaleDateString(app._hass.language || "en", { month: "long" });
+  const tile = (key, money, used) => `<div class="stat"><small>${app.t(key)}</small><b>${esc(money)}</b><span>${kwh(app, used)}</span></div>`;
+  const tiles = [
+    tile("b_now", now.cost === null ? "–" : app.money(now.cost), now.kwh),
+    about ? tile("b_about", app.money(about.sum), about.kwh) : `<div class="stat"><small>${app.t("b_about")}</small><b>–</b><small>${app.t("b_soon")}</small></div>`,
+    last ? tile("b_last", app.money(last.sum), last.kwh) : "",
+  ].join("");
+  const { settings, solar } = app.data;
+  const known = settings.price === "stromligning" && settings.deal;
+  return `<h2>${app.t("b_title", { month })}</h2><div class="used">${tiles}</div>
+    <p class="sub">${fees ? app.t("b_fees", { cost: app.money(fees) }) : app.t("b_nofees")}${solar ? ` ${app.t("b_sold")}` : ""}</p>
+    ${app.admin && known ? `<div class="acts"><button class="btn" data-act="deals">⚖️ ${app.t("c_title")}</button></div>` : ""}`;
+};
+
+/** Ens elaftale mod de billigste. Der kan ikke skiftes herfra, for det sker hos elselskabet. */
+export const compareForm = async (app) => {
+  app.open(`${app.head(`⚖️ ${app.t("c_title")}`)}<p>${app.t("loading")}</p><p class="err" role="status"></p>`);
+  const box = app.dialog.querySelector(".box");
+  const found = await app.do("compare");
+  if (!box.isConnected || !app.dialog.open) return;
+  if (!found) {
+    box.querySelector("p").textContent = "";
+    return;
+  }
+  const { mine, near, best, kwh: used } = found;
+  const terms = (r) => app.t("c_terms", { ore: app.num(r.surcharge * 100, 1), cost: app.money(r.monthly) });
+  const diff = (r) => {
+    if (!mine) return `<b>${esc(app.money(r.cost))}</b>`;
+    const n = r.cost - mine.cost;
+    return Math.abs(n) < 0.5 ? app.t("c_same") : `<b>${app.t(n < 0 ? "c_less" : "c_more", { cost: app.money(Math.abs(n)) })}</b>`;
+  };
+  const line = (r) => `<tr><td><b>${esc(r.firm)}</b><br>${esc(r.name)}<br><small>${terms(r)}</small></td><td>${diff(r)}</td></tr>`;
+  const table = (rows) => `<div class="eat"><table>${rows.map(line).join("")}</table></div>`;
+  app.open(`${app.head(`⚖️ ${app.t("c_title")}`)}
+    ${mine ? `<div class="best"><b>${app.t("c_mine")}</b><br>${terms(mine)}<br>${app.t("c_cost", { cost: app.money(mine.cost) })}</div>` : `<div class="best">${app.t(found.fixed ? "c_fixed" : "dealGone")}</div>`}
+    <p class="sub">${app.t(found.guess ? "c_guess" : "c_used", { kwh: app.num(used, 0) })} ${app.t("c_how")}</p>
+    ${near.length ? `<h3>${app.t("c_near")}</h3>${table(near)}` : ""}
+    <h3>${app.t("c_best")}</h3>${best.length ? table(best) : `<div class="empty">${app.t("c_none")}</div>`}
+    <p class="sub">${app.t("c_hint")}</p>
+    <div class="acts"><button class="btn" data-act="deal">${app.t("changeDeal")}</button><button class="btn" data-act="close">${app.t("close")}</button></div>
+    <p>${app.t("credit")} <a href="https://stromligning.dk" target="_blank" rel="noopener">Strømligning</a></p>`);
+};
+
 const meter = (app, one, keys) => `<div class="eat"><b>🔌 ${esc(one.name)}</b>${one.from ? `<table>${keys.map((key) => {
   const row = one.periods[key];
   const from = since(app, one, row);
@@ -40,7 +87,7 @@ export const usageView = (app) => {
   if (!data) return `<div class="empty">${app.t(app.usageFailed ? "e_failed" : "loading")}</div>`;
   const rows = data.meters.filter((m) => m.show);
   const button = (key, icon, act, go = "") => (app.admin ? `<button class="btn ${go}" data-act="${act}">${icon} ${app.t(key)}</button>` : "");
-  return `${data.periods.house.length ? `<h2>${app.t("u_house")}</h2>${house(app, data)}` : ""}
+  return `${bill(app, data.bill)}${data.periods.house.length ? `<h2>${app.t("u_house")}</h2>${house(app, data)}` : ""}
     ${data.periods.each.length ? `<h2>${app.t("u_each")}</h2>${rows.map((m) => meter(app, m, data.periods.each)).join("") || `<div class="empty">${app.t("u_none")}</div>`}` : ""}
     <div class="acts">${button("u_add", "＋", "usage-add", "go")}${button("u_choose", "⚙️", "usage-choose")}</div>`;
 };
