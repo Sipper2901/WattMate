@@ -49,6 +49,36 @@ def guess(hass: HomeAssistant) -> str:
     return ""
 
 
+async def forecast(hass: HomeAssistant) -> dict[str, float]:
+    """Ventet strøm fra solcellerne: {tidspunkt: Wh}, som i Home Assistants energi-overblik."""
+    if "energy" not in hass.config.components:
+        return {}
+    from homeassistant.components.energy.data import async_get_manager  # noqa: PLC0415
+    from homeassistant.components.energy.websocket_api import (  # noqa: PLC0415
+        async_get_energy_platforms,
+    )
+
+    data: Any = (await async_get_manager(hass)).data or {}
+    chosen = {
+        entry_id
+        for source in data.get("energy_sources", [])
+        if source.get("type") == "solar"
+        for entry_id in source.get("config_entry_solar_forecast") or []
+    }
+    out: dict[str, float] = {}
+    if not chosen:
+        return out
+    platforms = await async_get_energy_platforms(hass)
+    for entry_id in chosen:
+        entry = hass.config_entries.async_get_entry(entry_id)
+        if entry is None or entry.domain not in platforms:
+            continue
+        found: Any = await platforms[entry.domain](hass, entry_id) or {}
+        for when, energy in (found.get("wh_hours") or {}).items():
+            out[when] = out.get(when, 0) + float(energy)
+    return out
+
+
 async def from_energy(hass: HomeAssistant) -> str:
     """Måleren fra Home Assistants eget energi-overblik, hvis den er valgt der."""
     if "energy" not in hass.config.components:

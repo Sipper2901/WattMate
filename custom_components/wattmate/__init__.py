@@ -28,7 +28,7 @@ from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
 from homeassistant.util import dt as dt_util
 
-from . import house
+from . import house, hub
 from .book import Book, BookError, clock, flat
 from .const import DOMAIN, PANEL_URL, SIGNAL, STATIC_URL
 from .coordinator import WattMate, WattMateEntry
@@ -56,6 +56,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 async def async_setup_entry(hass: HomeAssistant, entry: WattMateEntry) -> bool:
     mate = entry.runtime_data = WattMate(hass, entry, hass.data[DOMAIN]["version"])
     await mate.load()
+    await hub.attach(hass, entry)
     url = hass.data[DOMAIN]["url"]
     await panel_custom.async_register_panel(
         hass,

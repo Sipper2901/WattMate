@@ -13,6 +13,10 @@
 - 🇩🇰 **Finder din elpris selv.** Vælg din elaftale, og få prisen med nettarif, afgifter og moms.
 - ⚡ **Billigste tid til hver maskine.** Fx vaskemaskine, opvaskemaskine, elbil og 3D-printer.
 - 📟 **Du vælger selv, hvad der har en måler.** Så ser WattMate, når maskinen kører, og lærer dens rigtige forbrug.
+- ☀️ **Din egen sol først.** Har du solceller i Home Assistants energi-overblik, regnes solstrømmen med, så maskinerne kører, når den er der.
+- 🚗 **Elbilen.** Vælg føleren med bilens batteri, så lades der kun det, der mangler, på de billigste timer. Styrer Home Assistant laderen, stopper den ved dit mål.
+- 🔌 **Ikke alt på én gang.** Sæt en grænse i kW, så venter de store maskiner på hinanden.
+- 🎙️ **Spørg Assist:** *Hvornår skal jeg vaske?*, *Hvad koster strømmen?* eller *Start opvaskemaskinen, når strømmen er billigst*.
 - ✏️ **Uden måler bruges et skøn**, som du kan rette. Tryk *Startet nu*, når du starter maskinen.
 - 🔔 **Besked på telefonen**, når det er tid, og når en maskine med måler er færdig.
 - ▶️ **Start den selv**, hvis Home Assistant kan tænde maskinen, og kun når du har planlagt det.
@@ -26,6 +30,17 @@
 - 📊 **Elprisen time for time**, og en morgenbesked med dagens billigste timer, hvis du vil.
 - 💾 **Eksport og import.** Hent alt som én fil under tandhjulet, og hent det ind igen her eller i et andet Home Assistant.
 - 🎨 **Dit eget udseende.** Tryk på paletten øverst, og vælg farve, stil og lys eller mørk. Det følger dig på alle skærme.
+
+## ✨ Alle Mate-apps under ét
+
+Tryk på ✨ øverst. Menuen er den samme i alle syv apps og viser kun det, dine apps kan bruge.
+
+- ☀️ **I dag.** Det vigtigste fra alle apps ét sted. Om aftenen viser den også, hvad der er åbent eller tændt, før I går i seng.
+- 📷 **Scan hvad som helst.** Tag et billede af en kvittering, en flaske, en rulle filament, en pakkebesked eller et typeskilt, så åbner den rigtige app med felterne udfyldt. Det kræver en AI, der kan se billeder. Billedet sendes kun til den, du har valgt i Home Assistant.
+- 🎉 **Gæster** og 🧳 **Vi rejser.** Ét tryk gør alle apps klar til gæsterne eller sætter hjemmet på pause, til I er hjemme igen.
+- 💰 **Sparet.** Hvad apps'ene har sparet dig for denne måned og i år. Skøn er markeret.
+- 🔔 **Beskeder.** Ro om natten, vent til jeg er hjemme, og flere beskeder samlet til én. Røg, vand, ure og andet, der haster, kommer altid igennem.
+- 🚀 **Kom i gang.** Se, hvad appen selv har fundet i dit Home Assistant, og sæt det op med ét tryk.
 
 ## Sammen med de andre Mate-apps
 
