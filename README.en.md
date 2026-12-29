@@ -15,6 +15,7 @@
 - 🎉 **Almost free power.** Get told when power costs next to nothing with everything included, or when the price is below zero. You can change the limit.
 - 👻 **Always-on power.** Under *Usage* you see what draws power around the clock and what it costs a year.
 - 🔋 **Home battery.** Enter the size of the battery under the cogwheel, and WattMate shows when it pays to charge it and when to use it. It doesn't control the battery itself, but fires the event `wattmate_battery` with `do` (`charge`, `use` or `rest`) for an automation to use.
+- 🌿 **Or the greenest time.** Choose under the cogwheel whether the best time is the cheapest, the one with the least CO₂, or a bit of both. The figures are Energinet's forecast for the rest of today and tomorrow, and they are only fetched once you have chosen it. Denmark only.
 - 📟 **You choose what has a meter.** WattMate then sees when the machine runs and learns its real use.
 - ☀️ **Your own sun first.** If you have solar panels in Home Assistant's energy dashboard, their power is counted in, so machines run while it is there.
 - 🚗 **The electric car.** Choose the sensor with the car's battery, and only what is missing is charged, in the cheapest hours. If Home Assistant controls the charger, it stops at your target.
@@ -27,6 +28,10 @@
 - ⭐ **Your favourite programme** is always used. *See all programmes* shows time, power and cost for each one.
 - 🔎 **Estimates for your own model.** Home Connect reports the model number, and WattMate finds the maker's EU datasheet by itself (Bosch, Siemens, Neff and Gaggenau). Eco is the datasheet's figure, and the other programmes are estimates based on it. For other brands you can enter the number from the energy label.
 - 🧾 **Power used in kWh and money** for the whole house and every device with a meter: today, 24 hours, 7 and 30 days, 3, 6 and 12 months. Choose what to show. What you turn off is still counted.
+- 💧 **Water and heating** over the same periods. Choose your meter for water, district heating or gas under *Usage*, and enter the price per m³ or kWh and the fixed fee per year. You then see the month so far, an estimate for the whole month, and last month. If Home Assistant's energy dashboard already measures it, it is included by itself.
+- 🔎 **The water price found for you.** Tap *Find the water price at home*, or enter an address in Denmark. WattMate finds your waterworks, the price and the fixed fee, checks it every week and tells you when it changes. Wastewater isn't included, so enter that amount from your bill.
+- 📈 **Unusually high usage.** If you suddenly use far more water or heating than normal, you're told the next morning.
+- 🚰 **Is water running all night?** If water was used in every single hour between midnight and 5 am, you're told in the morning. It is often a running toilet.
 - 🔌 **Other brands** work too: choose the switch, button or script that starts the machine, and the list of programmes if there is one.
 - 🪄 **All by itself.** Turn on automatic, and it is planned for the cheapest time when it is loaded and ready.
 - 🧺 **The washing machine** you start yourself: see when it is cheapest, which delay to set, and get a message when it is time.
@@ -76,7 +81,7 @@ You don't need the other apps. If one isn't installed, anything that belongs to 
 
 **In Denmark:** Tap **Find my electricity deal**. WattMate finds your grid company from your home's location in Home Assistant. If it's wrong, enter your address. Then choose your electricity company and deal. The price includes the fee, grid tariff, Energinet's tariffs, electricity tax and VAT, and you can see what each hour is made of. Subscriptions are not part of the price per kWh.
 
-Prices and deals come from [Strømligning](https://stromligning.dk) (CC BY-NC 4.0). Compare with your bill, as a deal can have special terms.
+Prices and deals come from [Strømligning](https://stromligning.dk) (CC BY-NC 4.0). Compare with your bill, as a deal can have special terms. The water price comes from [Vandrapport.dk](https://vandrapport.dk), which reads it in the waterworks' own price lists. The CO₂ forecast comes from [Energi Data Service](https://www.energidataservice.dk) (Energinet).
 
 **With a sensor:** WattMate can also use the prices Home Assistant already has. The list under the cog shows every sensor with hourly or quarter-hourly prices in its attributes, and Home Assistant's own **Nord Pool**.
 
@@ -88,6 +93,7 @@ If your sensor only has the raw price, enter VAT, fee and grid tariff under *VAT
 - A machine counts as running above 10 watts, and as done when it has used nothing for some minutes. Both can be changed.
 - After the first measured run WattMate uses the machine's own consumption, including when in the run it uses the most.
 
+- At the top of the *Usage* page is **the bill**: power so far, an estimate for the whole month, and last month. The deal's subscription is included, and the grid company's can be entered under the cogwheel. *Compare deals* shows what the cheapest hourly-priced deals would cost with your usage.
 - The *Usage* page uses Home Assistant's own statistics. Devices from the energy dashboard are there from the start, and you add the rest with *Add device*. The figures only go back as far as Home Assistant has measured.
 
 ## Actions
@@ -109,4 +115,4 @@ The event `wattmate_run_done` is sent when a machine with a meter is done. There
 - Tomorrow's prices normally arrive around 1 pm CET. A better time may appear once they are in. A plan you have made stays as it is.
 - If Home Assistant is off at the planned time, the machine isn't started late. You get a message instead.
 - Only administrators can change machines and settings. Everyone can plan.
-- Machines, consumption and history stay in your home, and you need no account. The model number of a Home Connect machine is sent to the maker's site (BSH) to fetch the datasheet. If you choose a Danish deal, your home's location (rounded to about 100 metres) is sent once to Strømligning to find the grid company, and after that only the grid company and deal when prices are fetched. An address is sent to the Danish address service and isn't saved.
+- Machines, consumption and history stay in your home, and you need no account. The model number of a Home Connect machine is sent to the maker's site (BSH) to fetch the datasheet. If you choose a Danish deal, your home's location (rounded to about 100 metres) is sent once to Strømligning to find the grid company, and after that only the grid company and deal when prices are fetched. An address is sent to the Danish address service and isn't saved. If you tap *Find the water price at home*, your home's location (rounded to about 100 metres) is sent to [OpenStreetMap](https://www.openstreetmap.org/copyright) to find the nearest address. Vandrapport.dk gets the address and is asked for the price once a week. That address is saved in your Home Assistant until you change the price yourself.

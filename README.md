@@ -28,7 +28,9 @@
 - ⭐ **Dit favoritprogram** bliver altid brugt. *Se alle programmer* viser tid, strøm og pris for hvert program.
 - 🔎 **Skøn efter din egen model.** Home Connect melder modelnummeret, og WattMate finder selv producentens EU-datablad (Bosch, Siemens, Neff og Gaggenau). Eco er databladets tal, og de andre programmer er skøn ud fra det. For andre mærker kan du skrive tallet fra energimærket.
 - 🧾 **Brugt strøm i kWh og kroner** for hele huset og hver enhed med en måler: i dag, 24 timer, 7 og 30 dage, 3, 6 og 12 måneder. Vælg selv, hvad der vises. Det, du slår fra, bliver stadig talt med.
-- 💧 **Vand og varme** i de samme perioder. Vælg jeres måler af vand, fjernvarme eller gas under *Forbrug*, og skriv prisen pr. m³ eller kWh. Måler Home Assistants energi-overblik det allerede, kommer det med af sig selv.
+- 💧 **Vand og varme** i de samme perioder. Vælg jeres måler af vand, fjernvarme eller gas under *Forbrug*, og skriv prisen pr. m³ eller kWh og det faste beløb om året. Så ser du måneden indtil nu, et skøn for hele måneden og sidste måned. Måler Home Assistants energi-overblik det allerede, kommer det med af sig selv.
+- 🔎 **Vandprisen fundet for dig.** Tryk *Find vandprisen hjemme*, eller skriv en adresse i Danmark. WattMate finder jeres vandværk, prisen og det faste beløb, tjekker den hver uge og siger til, når den ændrer sig. Spildevand er ikke med, så skriv det beløb fra regningen.
+- 📈 **Usædvanligt stort forbrug.** Bruger I pludselig langt mere vand eller varme end normalt, får du besked næste morgen.
 - 🚰 **Løber vandet hele natten?** Er der brugt vand i hver eneste time mellem kl. 0 og 5, får du besked om morgenen. Det er tit et toilet, der løber.
 - 🔌 **Andre mærker** virker også: vælg den kontakt, knap eller det script, der starter maskinen, og evt. listen med programmer.
 - 🪄 **Helt af sig selv.** Slå automatik til, så bliver den planlagt til den billigste tid, når den er fyldt og klar.
@@ -81,7 +83,7 @@ Du behøver ikke de andre apps. Er en af dem ikke installeret, vises det, der h�
 
 **I Danmark:** Tryk på **Find min elaftale**. WattMate finder dit netselskab ud fra hjemmets placering i Home Assistant. Passer det ikke, så skriv din adresse. Vælg derefter elselskab og aftale. Prisen er med tillæg, nettarif, Energinets tariffer, elafgift og moms, og du kan se, hvad hver time består af. Abonnementer er ikke med i prisen pr. kWh. Priserne hentes hver dag, så nye nettariffer, afgifter og tillæg kommer med af sig selv, og WattMate skriver, når de ændrer sig, eller hvis din aftale ikke findes mere. Har du en fast pris eller skrevet tallene selv, skal du selv rette dem.
 
-Priser og aftaler kommer fra [Strømligning](https://stromligning.dk) (CC BY-NC 4.0). Sammenlign med din regning, for en aftale kan have særlige vilkår. CO₂-prognosen kommer fra [Energi Data Service](https://www.energidataservice.dk) (Energinet).
+Priser og aftaler kommer fra [Strømligning](https://stromligning.dk) (CC BY-NC 4.0). Sammenlign med din regning, for en aftale kan have særlige vilkår. Vandprisen kommer fra [Vandrapport.dk](https://vandrapport.dk), som læser den i vandværkernes egne takstblade. CO₂-prognosen kommer fra [Energi Data Service](https://www.energidataservice.dk) (Energinet).
 
 **Med en sensor:** WattMate kan også bruge de priser, Home Assistant allerede har. Listen under tandhjulet viser alle sensorer med priser time for time eller kvarter for kvarter i attributterne, og Home Assistants egen **Nord Pool**.
 
@@ -115,4 +117,4 @@ Hændelsen `wattmate_run_done` sendes, når en maskine med måler er færdig. De
 - Morgendagens priser kommer normalt først ved 13-tiden. Et bedre tidspunkt kan dukke op, når de er kommet. En plan, du har lavet, bliver stående.
 - Er Home Assistant slukket på det planlagte tidspunkt, starter maskinen ikke for sent. Du får en besked i stedet.
 - Kun administratorer kan ændre maskiner og indstillinger. Alle kan planlægge.
-- Maskiner, forbrug og historik bliver i dit hjem, og du skal ikke have en konto. Modelnummeret på en maskine fra Home Connect sendes til producentens side (BSH) for at hente databladet. Vælger du en dansk elaftale, sendes hjemmets placering (rundet til ca. 100 meter) én gang til Strømligning for at finde netselskabet, og derefter kun netselskab og aftale, når priserne hentes. En adresse sendes til Klimadatastyrelsens adressesøgning og bliver ikke gemt.
+- Maskiner, forbrug og historik bliver i dit hjem, og du skal ikke have en konto. Modelnummeret på en maskine fra Home Connect sendes til producentens side (BSH) for at hente databladet. Vælger du en dansk elaftale, sendes hjemmets placering (rundet til ca. 100 meter) én gang til Strømligning for at finde netselskabet, og derefter kun netselskab og aftale, når priserne hentes. En adresse sendes til Klimadatastyrelsens adressesøgning og bliver ikke gemt. Trykker du *Find vandprisen hjemme*, sendes hjemmets placering (rundet til ca. 100 meter) til [OpenStreetMap](https://www.openstreetmap.org/copyright) for at finde den nærmeste adresse. Vandrapport.dk får adressen og bliver spurgt om prisen en gang om ugen. Den adresse bliver gemt i dit Home Assistant, til du retter prisen selv.

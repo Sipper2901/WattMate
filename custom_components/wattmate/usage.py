@@ -9,6 +9,7 @@ import asyncio
 import re
 from collections.abc import Iterable, Mapping
 from datetime import UTC, date, datetime, timedelta
+from itertools import pairwise
 from typing import Any
 
 from homeassistant.core import HomeAssistant, callback
@@ -37,6 +38,7 @@ HEAT = re.compile(r"varme|heat|fjern|district|gas|kamstrup|multical")
 QUIET = 6  # timer i træk
 NIGHT = range(5)  # timerne fra midnat, hvor der burde være stille
 DRIP = 0.001  # m³ i timen. Mindre kan være en dryppende hane eller en unøjagtig måler
+BIG_DAY = {"water": 0.15, "heat": 8.0}  # så mange m³ eller kWh mere end normalt siges der til om
 ROLLING = {"day": 1, "week": 7, "month": 30}  # dage
 CALENDAR = {"quarter": 3, "half": 6, "year": 12}  # måneder
 # Tællere, der begynder forfra, er et dårligere gæt end enhedens samlede forbrug
@@ -98,6 +100,27 @@ def summary(hours: Hours, prices: Mapping[float, float], now: datetime) -> dict[
             for key in PERIODS
         },
     }
+
+
+def unusual(hours: Hours, now: datetime, least: float) -> tuple[float, float] | None:
+    """(i går, en almindelig dag), hvis der i går blev brugt langt mere end ellers.
+
+    Det skal være mere end 75 % over det almindelige, mere end alle dage de sidste fire uger og
+    mindst least mere, så en travl søndag i et lille hjem ikke giver besked."""
+    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    # Døgn efter uret derhjemme, også når det bliver stillet
+    edges = [(midnight - timedelta(days=i)).timestamp() for i in range(30)]
+    days = []
+    for end, start in pairwise(edges):
+        rows = [k for h, k in hours.items() if start <= h < end]
+        days.append(sum(rows) if len(rows) >= 22 else None)
+    last, before = days[0], sorted(d for d in days[1:] if d is not None)
+    if last is None or len(before) < 14:
+        return None
+    usual = before[len(before) // 2]
+    if last <= usual * 1.75 or last <= before[-1] * 1.1 or last - usual < least:
+        return None
+    return last, usual
 
 
 def always(hours: Hours, now: datetime) -> float | None:
@@ -302,12 +325,14 @@ def _unit(hass: HomeAssistant, entity: str) -> str:
 def merge_flows(chosen: list[dict[str, Any]], found: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Dem fra energi-overblikket kommer med af sig selv. Ens egen pris går forud."""
     prices = {f["id"]: f["price"] for f in found}
-    rows = [{**f, "known": prices.get(f["id"])} for f in chosen]
+    usual = {"fee": None, "watch": True, "drain": None, "source": None}
+    rows = [{**usual, **f, "known": prices.get(f["id"])} for f in chosen]
     known = {f["id"] for f in chosen}
     for row in found:
         if row["id"] not in known:
             night = row["kind"] == "water"
-            rows.append({**row, "known": row["price"], "price": None, "show": True, "night": night})
+            more = {"known": row["price"], "price": None, "show": True, "night": night}
+            rows.append({**usual, **row, **more})
     return rows
 
 
@@ -318,11 +343,17 @@ async def flows(usage: Usage, settings: Mapping[str, Any], now: datetime) -> lis
     for row in rows:
         mine, state = hours.get(row["id"], {}), usage.hass.states.get(row["id"])
         price = row["known"] if row["price"] is None else row["price"]
+        if price is not None:
+            price += row["drain"] or 0
         prices = {} if price is None else dict.fromkeys(mine, price)
         name = row["name"] or (str(state.name) if state else row["id"])
         usual = "m³" if row["kind"] == "water" else "kWh"
         shown = SHOWN.get(_unit(usage.hass, row["id"]), (usual, 1))[0]
-        out.append({**row, "name": name, "unit": shown, **summary(mine, prices, now)})
+        # Den faste afgift er pr. år, ligesom på regningen
+        month = None if price is None else bill(mine, prices, (row["fee"] or 0) / 12, now)
+        out.append(
+            {**row, "name": name, "unit": shown, "bill": month, **summary(mine, prices, now)}
+        )
     return sorted(out, key=lambda r: (FLOWS.index(r["kind"]), r["name"].casefold()))
 
 
@@ -342,6 +373,21 @@ async def running_water(
         name = row["name"] or (str(state.name) if state else row["id"])
         litres = sum(used) * 1000 if min(used) >= DRIP - 1e-9 else 0.0
         out[row["id"]] = (name, None if None in night else litres)
+    return out
+
+
+async def big_days(
+    usage: Usage, settings: Mapping[str, Any], now: datetime
+) -> list[tuple[str, str, str, float, float]]:
+    """(måler, navn, slags, i går, normalt) for det, der brugte usædvanligt meget i går."""
+    rows = merge_flows(settings["flows"], await energy_flows(usage.hass))
+    rows = [r for r in rows if r["watch"]]
+    hours, out = await usage.hours((r["id"] for r in rows), now), []
+    for row in rows:
+        if found := unusual(hours.get(row["id"], {}), now, BIG_DAY[row["kind"]]):
+            state = usage.hass.states.get(row["id"])
+            name = row["name"] or (str(state.name) if state else row["id"])
+            out.append((row["id"], name, row["kind"], *found))
     return out
 
 

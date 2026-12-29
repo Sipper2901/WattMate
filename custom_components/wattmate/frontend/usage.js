@@ -85,13 +85,24 @@ const meter = (app, one, keys) => `<div class="eat"><b>🔌 ${esc(one.name)}</b>
 
 /** Vand under en kubikmeter er lettere at forstå i liter. */
 const amount = (app, one, n) => (one.kind === "water" && one.unit === "m³" && n < 1 ? app.t("f_litres", { n: app.num(n * 1000, 0) }) : `${esc(app.num(n, n < 10 ? 2 : n < 100 ? 1 : 0))} ${esc(one.unit)}`);
+/** Regningen for vand eller varme: måneden indtil nu, et skøn for hele måneden og sidste måned. */
+const flowBill = (app, one) => {
+  const row = one.bill;
+  if (!row || !row.month) return "";
+  const month = new Date(`${row.month}-15T12:00:00`).toLocaleDateString(app._hass.language || "en", { month: "long" });
+  const line = (name, used, money) => `<tr><td>${name}</td><td>${amount(app, one, used)}</td><td><b>${esc(app.money(money))}</b></td></tr>`;
+  const { now, about, last, fees } = row;
+  const diff = about && last && last.kwh > 0 ? Math.round((about.kwh / last.kwh - 1) * 100) : 0;
+  return `<table class="bill">${now.cost === null ? "" : line(app.t("f_now", { month }), now.kwh, now.cost)}${about ? line(app.t("f_about", { month }), about.kwh, about.sum) : ""}${last ? line(app.t("b_last"), last.kwh, last.sum) : ""}</table>
+    <small>${[diff ? `${diff > 0 ? "📈" : "📉"} ${app.t(diff > 0 ? "f_more" : "f_less", { n: Math.abs(diff) })}.` : "", fees ? app.t("f_fees", { cost: app.money(fees) }) : ""].filter(Boolean).join(" ")}</small>`;
+};
 const FLOW = { water: "💧", heat: "🔥" };
 
 const flow = (app, one, keys, leak) => `<div class="eat"><b>${FLOW[one.kind]} ${esc(one.name)}</b>${leak ? `<div class="state no">${app.t("leakText", { n: app.num(leak.litres, 0) })}</div>` : ""}${one.from ? `<table>${keys.map((key) => {
   const row = one.periods[key];
   const from = since(app, one, row);
   return `<tr><td>${app.t(NAMES[key])}${from ? `<br><small>${from}</small>` : ""}</td><td>${amount(app, one, row.kwh)}</td><td><b>${cost(app, row)}</b></td></tr>`;
-}).join("")}</table>${one.price === null && one.known === null && app.admin ? `<small>${app.t("f_noprice")}</small>` : ""}` : `<br><small>${app.t("u_nodata")}</small>`}</div>`;
+}).join("")}</table>${flowBill(app, one)}${one.price === null && one.known === null && app.admin ? `<small>${app.t(one.kind === "water" ? "w_noprice" : "f_noprice")}</small>` : ""}${one.source ? waterFrom(app, one.source.id, one.source.name) : ""}` : `<br><small>${app.t("u_nodata")}</small>`}</div>`;
 
 const flowsView = (app, { flows, other_flows: other, periods }) => {
   if (!flows.length && !(app.admin && other.length)) return "";
@@ -99,20 +110,72 @@ const flowsView = (app, { flows, other_flows: other, periods }) => {
   return `<h2>${app.t("f_title")}</h2>${rows.join("") || `<div class="empty">${app.t("f_none")}</div>`}${app.admin ? `<div class="acts"><button class="btn" data-act="flows">✏️ ${app.t("f_edit")}</button></div>` : ""}`;
 };
 
+/** Hvor prisen er fra. Vandrapport.dk skal stå som kilde med et link. */
+const waterFrom = (app, id, name) => `<small>${app.t("w_from", { name })} <a href="https://vandrapport.dk/adresse/${esc(id)}" target="_blank" rel="noopener">Vandrapport.dk</a></small>`;
+
+const waterPart = (app, f, i) => `<label>${app.t("w_drain")}<input name="f_drain_${i}" inputmode="decimal" value="${f.drain ? esc(app.plain(f.drain, 4)) : ""}"></label><small>${app.t("w_drainHint")}</small>
+    <div class="acts"><button class="btn" type="button" data-act="water-price" data-row="${i}">🔎 ${app.t("w_find")}</button></div>
+    <details><summary>${app.t("byAddress")}</summary><label>${app.t("address")}<input id="w_address_${i}" data-row="${i}" type="search" maxlength="120" autocomplete="street-address"></label>
+      <div class="acts"><button class="btn" type="button" data-act="water-address" data-row="${i}">${app.t("searchIt")}</button></div><div id="w_hits_${i}"></div><small>${app.t("w_hint")}</small></details>
+    <div id="w_out_${i}" role="status">${f.source ? waterFrom(app, f.source.id, f.source.name) : ""}</div>`;
+
+const wide = 'class="btn" type="button" style="display:block;width:100%;margin-top:6px;text-align:left"';
+
+/** Søg efter en adresse til vandprisen. */
+export const waterAddress = async (app, i, el) => {
+  const place = app.dialog.querySelector(`#w_hits_${i}`);
+  el.disabled = true;
+  app.note();
+  const found = await app.do("address", { text: app.dialog.querySelector(`#w_address_${i}`).value });
+  el.disabled = false;
+  if (!found || !place.isConnected) return;
+  place.innerHTML = found.addresses.map((a) => (a.id ? `<button ${wide} data-act="water-price" data-row="${i}" data-id="${esc(a.id)}">${esc(a.name)}</button>` : `<p class="sub">${esc(a.name)}: ${app.t("needNumber")}</p>`)).join("") || `<p class="sub">${app.t("noAddress")}</p>`;
+};
+
+/** Slå prisen op. Er der én, bliver den skrevet ind. Er der flere, vælger man selv. */
+export const waterPrice = async (app, i, id, el) => {
+  const place = app.dialog.querySelector(`#w_out_${i}`);
+  el.disabled = true;
+  app.note();
+  const found = await app.do("water_price", { address: id || "" });
+  el.disabled = false;
+  if (!found || !place.isConnected) return;
+  app.dialog.querySelector(`#w_hits_${i}`).innerHTML = "";
+  const name = (p) => [p.name, p.area].filter(Boolean).join(", ");
+  app.useWater = (at, n) => {
+    const p = found.prices[n];
+    const box = app.dialog.querySelector(`#w_out_${at}`);
+    const f = box.closest("form").elements;
+    f[`f_price_${at}`].value = app.plain(p.price, 4);
+    f[`f_fee_${at}`].value = p.fee ? app.plain(p.fee, 2) : "";
+    app.waterSource[at] = { id: found.id, name: p.name, area: p.area, price: p.price, fee: p.fee };
+    box.innerHTML = `<p>✓ ${esc(found.address)}: <b>${app.t("w_price", { price: app.money(p.price), fee: app.money(p.fee) })}</b></p>${p.stale ? `<p class="sub">⚠️ ${app.t("w_stale")}</p>` : ""}${waterFrom(app, found.id, name(p))}`;
+  };
+  if (found.prices.length === 1) app.useWater(i, 0);
+  else place.innerHTML = `<p>${esc(found.address)}: ${app.t("w_pick")}</p>${found.prices.map((p, n) => `<button ${wide} data-act="water-use" data-row="${i}" data-n="${n}">${esc(name(p))}<br><small>${app.t("w_price", { price: app.money(p.price), fee: app.money(p.fee) })}</small></button>`).join("")}`;
+};
+
 /** Målerne af vand og varme: navn, pris, og om der skal holdes øje om natten. */
 export const flowsForm = (app) => {
   const { flows, other_flows: other } = app.usage;
   const line = (f, i, on) => `<div class="flow"><label class="check"><input type="checkbox" name="f_show" value="${i}" ${on ? "checked" : ""}><span>${FLOW[f.kind]} ${esc(f.name)}<small>${esc(f.id)}</small></span></label>${on || f.price !== undefined ? `<div class="two"><label>${app.t("name")}<input name="f_name_${i}" value="${esc(f.name)}" maxlength="80"></label>
-    <label>${app.t("f_price", { unit: f.unit })}<input name="f_price_${i}" inputmode="decimal" value="${f.price === null ? "" : esc(app.plain(f.price, 4))}" placeholder="${f.known === null ? "" : esc(app.plain(f.known, 4))}"></label></div>
-    ${f.kind === "water" ? `<label class="check"><input type="checkbox" name="f_night" value="${i}" ${f.night ? "checked" : ""}>${app.t("f_night")}</label>` : ""}` : ""}</div>`;
+    <label>${app.t("f_price", { unit: f.unit })}<input name="f_price_${i}" inputmode="decimal" value="${f.price === null ? "" : esc(app.plain(f.price, 4))}" placeholder="${f.known === null ? "" : esc(app.plain(f.known, 4))}"></label>
+    <label>${app.t("f_fee")}<input name="f_fee_${i}" inputmode="decimal" value="${f.fee ? esc(app.plain(f.fee, 2)) : ""}"></label></div>
+    ${f.kind === "water" ? waterPart(app, f, i) : ""}<label class="check"><input type="checkbox" name="f_watch" value="${i}" ${f.watch === false ? "" : "checked"}>${app.t("f_watch")}</label>${f.kind === "water" ? `<label class="check"><input type="checkbox" name="f_night" value="${i}" ${f.night ? "checked" : ""}>${app.t("f_night")}</label>` : ""}` : ""}</div>`;
   app.open(`${app.head(app.t("f_edit"))}<form>${flows.map((f, i) => line(f, i, f.show)).join("")}
     ${flows.length ? `<small>${app.t("f_hint")}</small>` : ""}
     ${other.length ? `<h3>${app.t("f_found")}</h3>${other.map((f, i) => line(f, flows.length + i, false)).join("")}` : `<p class="sub">${app.t("f_nomore")}</p>`}
     <p class="err" role="alert"></p><div class="acts"><button class="btn go">${app.t("save")}</button><button class="btn" type="button" data-act="close">${app.t("cancel")}</button></div></form>`);
+  app.waterSource = flows.map((f) => f.source);
+  app.dialog.querySelector("form").addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || e.target.type !== "search") return;
+    e.preventDefault(); // søg i stedet for at gemme
+    app.dialog.querySelector(`[data-act=water-address][data-row="${e.target.dataset.row}"]`).click();
+  });
   app.onSave = (data) => {
-    const [show, night] = [data.getAll("f_show"), data.getAll("f_night")];
-    const old = flows.map((f, i) => ({ id: f.id, kind: f.kind, name: data.get(`f_name_${i}`), price: data.get(`f_price_${i}`), show: show.includes(String(i)), night: night.includes(String(i)) }));
-    const added = other.filter((_, i) => show.includes(String(flows.length + i))).map((f) => ({ id: f.id, kind: f.kind, name: f.name, price: "", show: true, night: true }));
+    const [show, night, watch] = [data.getAll("f_show"), data.getAll("f_night"), data.getAll("f_watch")];
+    const old = flows.map((f, i) => ({ id: f.id, kind: f.kind, name: data.get(`f_name_${i}`), price: data.get(`f_price_${i}`), fee: data.get(`f_fee_${i}`), drain: data.get(`f_drain_${i}`), source: app.waterSource[i], watch: watch.includes(String(i)), show: show.includes(String(i)), night: night.includes(String(i)) }));
+    const added = other.filter((_, i) => show.includes(String(flows.length + i))).map((f) => ({ id: f.id, kind: f.kind, name: f.name, price: "", fee: "", watch: true, show: true, night: true }));
     return save(app, { flows: [...old, ...added] });
   };
 };

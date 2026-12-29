@@ -1,8 +1,9 @@
 """Forbruget læst fra Home Assistants rigtige statistik."""
 
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 import pytest
 from homeassistant.components.recorder.models import StatisticMeanType
@@ -16,12 +17,15 @@ from pytest_homeassistant_custom_component.components.recorder.common import (
 
 from custom_components.wattmate.book import Book, BookError
 from custom_components.wattmate.usage import (
+    HOUR,
     Usage,
+    bill,
     energy_flows,
     flow_candidates,
     flows,
     merge_flows,
     running_water,
+    unusual,
 )
 
 
@@ -120,6 +124,10 @@ async def test_vand_og_varme(recorder_mock, hass, freezer) -> None:
     assert day["varme_gj"]["kwh"] == pytest.approx(120) and found["varme_gj"]["unit"] == "kWh"
     assert day["stille"]["cost"] is None
 
+    # Et halvt døgn er for lidt til et skøn, men måneden indtil nu er der
+    assert found["utaet"]["bill"]["now"]["cost"] == 15.54 and not found["utaet"]["bill"]["about"]
+    assert found["stille"]["bill"] is None and found["utaet"]["watch"]
+
     leaks = await running_water(reader, book.settings, now)
     litres = {k: v[1] if v[1] is None else round(v[1]) for k, v in leaks.items()}
     assert litres == {"sensor.utaet": 60, "sensor.stille": 0, "sensor.slukket": None}
@@ -176,3 +184,39 @@ def test_vand_bliver_sagt_en_gang_om_ugen() -> None:
                 [5], "x", [{"id": "sensor.a", "kind": "heat", "price": -1}]):  # fmt: skip
         with pytest.raises((BookError, KeyError, TypeError)):
             book.set_settings({"flows": bad})
+
+
+def test_usaedvanligt_forbrug() -> None:
+    zone = ZoneInfo("Europe/Copenhagen")
+    now = datetime(2026, 4, 10, 6, 10, tzinfo=zone)  # uret blev stillet den 29. marts
+    midnight = now.replace(hour=0, minute=0)
+
+    def hours(*days: float) -> dict[float, float]:
+        out = {}
+        for i, used in enumerate(days, 1):
+            start, end = ((midnight - timedelta(days=d)).timestamp() for d in (i, i - 1))
+            count = round((end - start) / HOUR)
+            out |= {start + HOUR * h: used / count for h in range(count)}
+        return out
+
+    calm = [0.3] * 28
+    last, usual = unusual(hours(0.9, *calm), now, 0.15)
+    assert (round(last, 3), round(usual, 3)) == (0.9, 0.3)
+    assert unusual(hours(0.5, *calm), now, 0.15) is None  # ikke så meget mere
+    assert unusual(hours(0.9, 0.9, *calm[1:]), now, 0.15) is None  # det er sket for nylig
+    assert unusual(hours(0.12, *[0.02] * 28), now, 0.15) is None  # småting
+    assert unusual(hours(0.9, *calm[:13]), now, 0.15) is None  # der er målt for kort tid
+    some = hours(0.9, *calm)
+    for hour in sorted(some)[-5:]:
+        del some[hour]  # Home Assistant var slukket i går
+    assert unusual(some, now, 0.15) is None
+
+
+def test_vandregning_med_fast_afgift() -> None:
+    now = datetime(2026, 12, 16, tzinfo=UTC)
+    start = datetime(2026, 11, 1, tzinfo=UTC).timestamp()
+    hours = {start + HOUR * h: 0.01 for h in range(45 * 24)}
+    row = bill(hours, dict.fromkeys(hours, 70.0), 1200 / 12, now)
+    assert row["now"]["cost"] == pytest.approx(15 * 24 * 0.7)
+    assert row["about"]["sum"] == pytest.approx(31 * 24 * 0.7 + 100, abs=1)
+    assert row["last"]["sum"] == pytest.approx(30 * 24 * 0.7 + 100)

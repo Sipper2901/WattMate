@@ -1,0 +1,34 @@
+{
+  "states": {
+    "sensor.pris": {"state": "2.5", "attributes": {"unit_of_measurement": "DKK/kWh", "raw_today": "$hours", "friendly_name": "Elpris"}},
+    "sensor.vask": {"state": "$[0|500|2000]", "attributes": {"unit_of_measurement": "W", "device_class": "power"}},
+    "switch.vask": {"state": "off"}
+  },
+  "first": [
+    {"action": "settings", "data": {"settings": {"price": "sensor.pris"}}}
+  ],
+  "calls": [
+    {"action": "machine", "data": {"machine": {"name": "$[Vask|Opvask|Tørre]", "kind": "$[washer|dishwasher|dryer]", "meter": "sensor.vask"}}},
+    {"action": "machine", "data": {"machine": {"name": "Med kontakt", "kind": "dryer", "starter": "switch.vask"}}},
+    {"action": "machine", "data": {"machine": {"id": "$machines", "name": "Rettet", "kind": "washer", "meter": "sensor.vask", "tell": true}}},
+    {"action": "remove_machine", "data": {"id": "$machines"}},
+    {"action": "plan", "data": {"id": "$machines", "start": "$soon"}},
+    {"action": "plan", "data": {"id": "$machines", "at": "$[06:30|23:15]", "program": "Hurtig"}},
+    {"action": "cancel", "data": {"id": "$machines"}},
+    {"action": "offer", "data": {"id": "$machines", "ready": "07:00"}},
+    {"action": "favourite", "data": {"id": "$machines", "program": "$[|Hurtig]"}},
+    {"action": "programs", "data": {"id": "$machines"}},
+    {"action": "usage", "data": {}},
+    {"action": "run", "data": {"id": "$machines"}},
+    {"action": "stop", "data": {"id": "$machines"}},
+    {"action": "silent", "data": {"id": "$machines", "on": true}},
+    {"action": "started", "data": {"id": "$machines"}},
+    {"action": "remove_run", "data": {"id": "$runs"}},
+    {"action": "calm", "data": {"id": "$machines"}},
+    {"action": "sources", "data": {}},
+    {"action": "settings", "data": {"settings": {"price": "sensor.pris", "vat": 25, "solar": "$n", "extra": 0.5, "voice": true}}},
+    {"service": "get_best_time", "data": {"machine": "$machines"}, "answer": true},
+    {"service": "get_best_time", "data": {"hours": 3, "kwh": 2}, "answer": true},
+    {"service": "plan", "data": {"machine": "$machines"}}
+  ]
+}

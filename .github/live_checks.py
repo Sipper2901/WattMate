@@ -15,7 +15,7 @@ app = types.ModuleType("wattmate")
 app.__path__ = [str(Path(__file__).parents[1] / "custom_components/wattmate")]
 sys.modules["wattmate"] = app
 
-from wattmate import danish  # noqa: E402
+from wattmate import danish, water  # noqa: E402
 
 
 async def get(url: str, **ask: str):
@@ -65,6 +65,45 @@ async def address() -> str:
     return f"fandt {found['name']}"
 
 
+async def vandrapport(tool: str, **what: str):
+    head = {
+        "User-Agent": "WattMate (+https://github.com/Sipper2901/WattMate)",
+        "Accept": "application/json, text/event-stream",
+        "Content-Type": "application/json",
+    }
+    body = json.dumps(water.ask(tool, **what)).encode()
+    request = urllib.request.Request(water.API, body, head)
+
+    def read():
+        try:
+            with urllib.request.urlopen(request, timeout=40) as answer:
+                return water.answer(answer.read().decode())
+        except urllib.error.HTTPError as err:
+            raise RuntimeError(f"HTTP {err.code}") from err
+
+    return await asyncio.to_thread(read)
+
+
+async def tap() -> str:
+    text = "Flakhaven 2, 5000 Odense C"
+    ident = water.first(await vandrapport("find_address", text=text))
+    assert ident, "adressen blev ikke fundet"
+    found = water.prices(await vandrapport("address_report", id=ident))
+    assert found["prices"], "ingen pris"
+    price = found["prices"][0]
+    assert 3 < price["price"] < 200, f"mærkelig pris: {price}"
+    return f"{found['address']}: {price['price']} kr. pr. m³ hos {price['name']}"
+
+
+async def nearest() -> str:
+    ask = {"lat": "55.396", "lon": "10.389", "zoom": "18", "format": "jsonv2"}
+    text = water.house(await get(water.NEAR, **ask))
+    assert "Odense" in text, f"fandt {text!r}"
+    ident = water.first(await vandrapport("find_address", text=text))
+    assert ident, f"{text} blev ikke fundet"
+    return text
+
+
 async def green() -> str:
     now, out = datetime.now(UTC), []
     first = danish.floor(now) - timedelta(hours=1)
@@ -83,4 +122,5 @@ async def green() -> str:
     return ", ".join(out)
 
 
-CHECKS = {"Strømligning": deals, "Adressesøgningen": address, "CO2-prognosen": green}
+CHECKS = {"Strømligning": deals, "Adressesøgningen": address, "CO2-prognosen": green,
+          "Vandprisen": tap, "Stedet på kortet": nearest}  # fmt: skip
