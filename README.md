@@ -94,6 +94,7 @@ Hændelsen `wattmate_run_done` sendes, når en maskine med måler er færdig. De
 
 ## Godt at vide
 
+- **Fejlrapport:** driller noget, så åbn *Indstillinger → Enheder & tjenester → WattMate → ⋮ → Download diagnostik*. Filen viser, hvordan appen er sat op, men ingen navne, adresser, noter eller koder.
 - **Lad ikke maskiner køre uden opsyn, hvis manualen siger nej.** WattMate tænder kun det, du selv har valgt og planlagt.
 - Mange maskiner starter ikke af, at en stikkontakt tændes. Prøv det, før du regner med det.
 - **Sparet** er forskellen mellem det, kørslen kostede, og det, den ville have kostet til dagens gennemsnitspris.

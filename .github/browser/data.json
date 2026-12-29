@@ -1,0 +1,24 @@
+{
+  "fill": [
+    {
+      "type": "wattmate/do",
+      "action": "machine",
+      "data": {
+        "machine": {
+          "name": "Vask <b>",
+          "kind": "washer"
+        }
+      }
+    },
+    {
+      "type": "wattmate/do",
+      "action": "machine",
+      "data": {
+        "machine": {
+          "name": "Opvask",
+          "kind": "dishwasher"
+        }
+      }
+    }
+  ]
+}
