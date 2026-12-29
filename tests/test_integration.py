@@ -308,3 +308,85 @@ async def test_tom_maskine_og_en_der_forsvinder(hass, entry) -> None:
     await mate._due("væk", False, False)
     run = {"name": "Vask", "start": "", "end": "", "kwh": 1, "cost": None}
     await mate._finished("væk", run)
+
+
+def deal_day(day, days, **new):
+    """Priser fra midnat. Fra anden dag gælder de nye beløb."""
+    start = dt_util.start_of_local_day(day)
+    rows = []
+    for i in range(96 * days):
+        at = start + timedelta(minutes=15 * i)
+        row = record(dt_util.as_utc(at).isoformat())
+        if i >= 96 and "grid" in new:
+            row["details"]["distribution"] = {"total": new["grid"]}
+        rows.append(row)
+    return {"prices": rows}
+
+
+async def test_aftalen_foelger_selv_med(hass, entry, aioclient_mock, freezer) -> None:
+    """Nye tariffer, nyt abonnement og en lukket aftale bliver opdaget og sagt én gang."""
+    mate, api = entry.runtime_data, "https://stromligning.dk/api"
+    sent = async_mock_service(hass, "notify", "mobile_app_a")
+    mate.book.set_settings({"phones": ["mobile_app_a"]})
+    grid = {"id": "n1_c", "name": "N1 C", "priceArea": "DK1"}
+    product = {"id": "v_a", "name": "A", "productType": "variable", "subscriptionMonthly": 20}
+
+    def serve(prices, products):
+        aioclient_mock.clear_requests()
+        aioclient_mock.get(f"{api}/prices", json=prices)
+        aioclient_mock.get(f"{api}/suppliers", json=[grid])
+        aioclient_mock.get(f"{api}/companies", json=[{"name": "Vind", "products": products}])
+
+    today = dt_util.now().date()
+    serve(deal_day(today, 1), [product])
+    deal = {"supplier": "n1_c", "supplier_name": "N1 C", "product": "v_a", "name": "Vind - A",
+            "monthly": 25}  # fmt: skip
+    await mate.use_deal({"deal": deal})
+    assert mate.public()["change"] is None and not sent
+
+    # Morgendagens priser kommer med en ny nettarif
+    serve(deal_day(today, 2, grid=0.2), [product])
+    freezer.move_to("2026-12-28T12:30:00+00:00")
+    await mate._minute(mate.now)
+    assert mate.public()["change"] == {
+        "day": "2026-12-29", "parts": {"grid": (0.1098, 0.2)},
+    }  # fmt: skip
+    assert "29/12" in sent[0].data["title"] and "0,200" in sent[0].data["message"].replace(".", ",")
+    mate._again = None
+    await mate._minute(mate.now)
+    assert len(sent) == 1
+
+    # Næste dag er abonnementet steget. Priserne bliver, selv om aftalen er rettet
+    serve(deal_day(today, 2, grid=0.2), [{**product, "subscriptionMonthly": 28}])
+    freezer.move_to("2026-12-29T12:00:00+00:00")
+    await mate._minute(mate.now)
+    assert mate.book.settings["deal"]["monthly"] == 35 and len(sent) == 2
+    mate.read_prices()
+    assert mate.prices.at(mate.now) is not None
+
+    # Aftalen er væk. Ét hul i listen er ikke nok
+    other = [{**product, "id": "v_b"}]
+    serve(deal_day(today, 2, grid=0.2), other)
+    freezer.move_to("2026-12-30T14:00:00+00:00")
+    await mate._check_deal()
+    assert not mate.public()["gone"] and len(sent) == 2
+    freezer.move_to("2026-12-30T16:30:00+00:00")
+    await mate._check_deal()
+    assert mate.public()["gone"] and len(sent) == 3
+    freezer.move_to("2026-12-31T17:00:00+00:00")
+    await mate._check_deal()
+    assert len(sent) == 3
+    serve(deal_day(today, 2, grid=0.2), [product])
+    freezer.move_to("2027-01-01T18:30:00+00:00")
+    await mate._check_deal()
+    assert not mate.public()["gone"]
+
+
+async def test_siger_til_naar_priserne_mangler(hass, entry, freezer) -> None:
+    mate = entry.runtime_data
+    sent = async_mock_service(hass, "notify", "mobile_app_a")
+    mate.book.set_settings({"price": "sensor.vaek", "phones": ["mobile_app_a"]})
+    for clock, told in (("11:00", 0), ("16:59", 0), ("17:00", 1), ("18:00", 1)):
+        freezer.move_to(f"2026-12-28T{clock}:00+00:00")
+        await mate._minute(mate.now)
+        assert len(sent) == told, clock

@@ -350,7 +350,7 @@ class BackupView(HomeAssistantView):
             if int(head["version"]) > BACKUP:
                 raise BookError("newer")
             made = datetime.fromisoformat(head["made"]).isoformat()
-            book = Book.restore(head["data"])
+            book = Book.restore(head["data"], mate.zone)
         except BookError as err:
             return self.json_message(str(err), 400)
         except (KeyError, TypeError, ValueError, RecursionError):

@@ -97,6 +97,24 @@ SAY = {
         "{low} pr. kWh. Dyrest er kl. {top} med {high}.",
         "{low} per kWh. The highest is at {top} with {high}.",
     ),
+    "new_price": ("Nye tariffer fra {day}", "New rates from {day}"),
+    "new_part": ("{part}: {new} pr. kWh (før {old})", "{part}: {new} per kWh (was {old})"),
+    "new_month": ("Nyt abonnement på elaftalen", "New subscription price on your deal"),
+    "new_month_text": ("{new} pr. måned (før {old}).", "{new} per month (was {old})."),
+    "part_supplier": ("Elselskabet", "Electricity company"),
+    "part_grid": ("Netselskabet", "Grid company"),
+    "part_state": ("Energinet", "Energinet"),
+    "part_tax": ("Elafgiften", "Electricity tax"),
+    "deal_gone": ("Din elaftale findes ikke længere", "Your electricity deal no longer exists"),
+    "deal_gone_text": (
+        "Den er ikke på listen mere, så prisen kan være forkert. Vælg den igen i WattMate.",
+        "It's no longer on the list, so the price may be wrong. Choose it again in WattMate.",
+    ),
+    "no_price": ("WattMate mangler elprisen", "WattMate has no electricity price"),
+    "no_price_text": (
+        "Der er ikke kommet priser i {hours} timer, så den billigste tid kan ikke findes.",
+        "No prices have arrived for {hours} hours, so the cheapest time can't be found.",
+    ),
     "odd": ("{name} bruger mere strøm end normalt", "{name} is using more power than usual"),
     "odd_text": (
         "De seneste tre gange har den brugt ca. {more} % mere. Det kan være kalk, et stoppet "
@@ -180,6 +198,7 @@ SENTENCES = {
         "start {machine} when (power|electricity|it) is cheapest",
     ],
 }
+SILENT = 6  # så mange timer uden pris, før der bliver sagt noget
 LIMIT = 6.0  # kW, der bliver foreslået. Så venter to store maskiner på hinanden
 PARTY = 17  # gæster kommer tidligst til aftensmad
 
@@ -207,13 +226,17 @@ class WattMate:
         self.agent = f"WattMate/{version} (+https://github.com/Sipper2901/WattMate)"
         self.hass = hass
         self.entry = entry
-        self.book = Book()
+        self.book = Book(zone=self.zone)
         self.prices = Prices()
         self.store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, STORAGE_KEY)
         self._raw: dict[datetime, float] = {}  # priser, som de kom, uden moms og tarif
         self._source: tuple[Any, ...] | None = None
         self._parts: dict[datetime, dict[str, float]] = {}  # hvad prisen består af
         self._again: datetime | None = None  # næste gang, der hentes fra Strømligning
+        self._check: datetime | None = None  # næste gang, aftalen slås op på listen
+        self.gone = 0  # så mange gange i træk er aftalen ikke fundet
+        self._blank: datetime | None = None  # siden da har der ingen pris været
+        self._told_blank = False
         self._firms: dict[str, tuple[datetime, list[dict[str, Any]]]] = {}
         self._fetched: dict[date, datetime] = {}  # dage hentet fra Nord Pool
         self.seen: Book | None = None  # en backup, der er set, men ikke valgt endnu
@@ -231,7 +254,7 @@ class WattMate:
         self._starting: set[str] = set()  # maskiner, der er ved at blive sat i gang
 
     async def load(self) -> None:
-        self.book = Book(await self.store.async_load())
+        self.book = Book(await self.store.async_load(), self.zone)
         self.watch()
         self.read_prices()
         self.read_levels()
@@ -284,6 +307,8 @@ class WattMate:
         if self.book.settings["price"] == danish.SOURCE:
             for row in data["hours"]:
                 row["parts"] = self._hour_parts(datetime.fromisoformat(row["start"]))
+            data["gone"] = self.gone > 1
+            data["change"] = self._change()
         return data
 
     @property
@@ -374,9 +399,9 @@ class WattMate:
         danish = (self.hass.config.language or "en").startswith("da")
         return text.replace(".", ",") if danish else text
 
-    def money(self, value: float) -> str:
+    def money(self, value: float, digits: int = 2) -> str:
         currency = self.hass.config.currency
-        return f"{self.number(value)} {'kr.' if currency == 'DKK' else currency}"
+        return f"{self.number(value, digits)} {'kr.' if currency == 'DKK' else currency}"
 
     async def use_import(self, replace: bool) -> None:
         """Hent den backup, der lige er set."""
@@ -733,9 +758,12 @@ class WattMate:
         """Læs de valgte sensorer. Gårsdagens priser huskes, så en nat kan regnes færdig."""
         settings = self.book.settings
         source = (settings["price"], settings["tomorrow"])
-        key = (*source, repr(settings["deal"]))
+        # Et nyt navn eller abonnement ændrer ikke prisen pr. kWh, så dér beholdes priserne
+        deal = settings["deal"] or {}
+        key = (*source, *(deal.get(k) for k in ("supplier", "product", "own", "extra")))
         if key != self._source:
             self._source, self._raw, self._fetched = key, {}, {}
+            self.gone, self._check = 0, None
             self._parts, self._again = {}, None
         if source[0] == danish.SOURCE:
             self._use()
@@ -763,6 +791,7 @@ class WattMate:
         source = self.book.settings["price"]
         if source == danish.SOURCE:
             await self._fetch_deal()
+            await self._check_deal()
             return
         if not source.startswith(NORDPOOL):
             return
@@ -846,6 +875,92 @@ class WattMate:
         if deal == self.book.settings["deal"]:  # aftalen kan være skiftet imens
             self._got(slots, parts, spread)
             self.tell()
+            await self._tell_change()
+
+    def _change(self) -> dict[str, Any] | None:
+        """Nye tariffer eller afgifter i morgen, i dag eller i går."""
+        today = self.now.astimezone(self.zone).date()
+        for ahead in (1, 0):
+            day = today + timedelta(days=ahead)
+            if found := danish.changes(self._parts, day, self.zone):
+                return {"day": day.isoformat(), "parts": found}
+        return None
+
+    async def _tell_change(self) -> None:
+        change = self._change()
+        if change is None or change["day"] <= self.book.news:
+            return
+        self.book.news = change["day"]
+        await self.store.async_save(self.book.dump())
+        day = date.fromisoformat(change["day"])
+        lines = [
+            self.say(
+                "new_part", part=self.say(f"part_{k}"), old=self.money(a, 3), new=self.money(b, 3)
+            )
+            for k, (a, b) in change["parts"].items()
+        ]
+        title = self.say("new_price", day=f"{day.day}/{day.month}")
+        await self._push(title, "\n".join(lines), "wattmate-tariff")
+
+    async def _check_deal(self) -> None:
+        """Slå aftalen op én gang i døgnet: findes den endnu, og hvad koster abonnementet?"""
+        deal = self.book.settings["deal"]
+        if not deal or (self._check and self.now < self._check):
+            return
+        self._check = self.now + timedelta(hours=1 + random.random())
+        try:
+            grids = danish.suppliers(await self._get(f"{danish.API}/suppliers"))
+            if not grids:
+                return
+            grid = next((g for g in grids if g["id"] == deal["supplier"]), None)
+            found = None
+            if grid and deal["product"]:
+                firms = (await self.firms(grid["area"]))["companies"]
+                rows = ((c, p) for c in firms for p in c["products"])
+                found = next(((c, p) for c, p in rows if p["id"] == deal["product"]), None)
+        except BookError as err:
+            _LOGGER.debug("Aftalen kunne ikke slås op: %s", err)
+            return
+        if deal != self.book.settings["deal"]:
+            return  # skiftet imens
+        if grid is None or (deal["product"] and found is None):
+            # Et hul i listen må ikke give falsk alarm, så der spørges igen om en time
+            self._firms.clear()
+            self.gone += 1
+            if self.gone == 2:
+                self.tell()
+                await self._push(self.say("deal_gone"), self.say("deal_gone_text"), "wattmate-deal")
+            if self.gone > 1:
+                self._check = self.now + timedelta(days=1)
+            return
+        self.gone, self._check = 0, self.now + timedelta(days=1, hours=random.random())
+        new = {**deal, "supplier_name": grid["name"]}
+        if found:
+            firm, product = found
+            name = f"{firm['name']} - {product['name']}"
+            new.update(name=name, monthly=product["monthly"])
+        if new == deal:
+            return
+        self.book.settings["deal"] = new
+        await self.store.async_save(self.book.dump())
+        self.tell()
+        if new["monthly"] != deal["monthly"]:
+            costs = {"old": self.money(deal["monthly"]), "new": self.money(new["monthly"])}
+            text = self.say("new_month_text", **costs)
+            await self._push(self.say("new_month"), text, "wattmate-monthly")
+
+    async def _silent(self, local: datetime) -> None:
+        """Sig det én gang, når priserne er blevet væk. Ellers venter maskinerne forgæves."""
+        if not self.book.settings["price"] or self.prices.at(self.now) is not None:
+            self._blank, self._told_blank = None, False
+            return
+        self._blank = self._blank or self.now
+        since = (self.now - self._blank) / timedelta(minutes=1)
+        # Kommer den sjette time om natten, venter beskeden til om morgenen
+        if since >= SILENT * 60 and 7 <= local.hour < 21 and not self._told_blank:
+            self._told_blank = True
+            text = self.say("no_price_text", hours=int(since // 60))
+            await self._push(self.say("no_price"), text, "wattmate-no-price")
 
     def _got(self, slots: Any, parts: Any, spread: float) -> None:
         self._raw.update(slots)
@@ -898,7 +1013,7 @@ class WattMate:
 
     async def use_deal(self, raw: dict[str, Any]) -> None:
         """Hent priserne først. Går det galt, bliver intet ændret."""
-        new = Book(self.book.dump())
+        new = Book(self.book.dump(), self.zone)
         new.set_settings({"deal": raw["deal"], "price": danish.SOURCE, "tomorrow": ""})
         if new.settings["deal"] is None:
             raise BookError("invalid")
@@ -907,6 +1022,7 @@ class WattMate:
             self.book.settings[name] = new.settings[name]
         self.read_prices()
         self._got(slots, parts, random.random())
+        self.gone, self._check = 0, self.now + timedelta(days=1)
         await self.changed()
 
     def sources(self) -> list[dict[str, str]]:
@@ -1084,6 +1200,7 @@ class WattMate:
         if local.minute % 10 == 0:
             await self.find_house()
         await self.fetch()  # spørger kun, når det er tid
+        await self._silent(local)
 
     async def _tip(self, key: str, name: str, end: datetime) -> None:
         clock = f"{end.astimezone(self.zone):%H:%M}"

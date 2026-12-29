@@ -112,3 +112,24 @@ def test_hvornaar_der_hentes_igen() -> None:
     assert danish.next_try(evening, midnight, 0) == evening + timedelta(minutes=20)
     done = danish.next_try(late, midnight + timedelta(days=1), 1)
     assert (done.day, done.hour, done.minute) == (29, 13, 27)
+
+
+def test_nye_tariffer() -> None:
+    """Samme klokkeslæt holdes op mod hinanden, og strømmen selv er ikke med."""
+
+    def days(day, new, hours=48):
+        start = datetime(2026, 12, day, tzinfo=DK).astimezone(UTC)
+        out = {}
+        for i in range(hours * 4):
+            at = start + timedelta(minutes=15 * i)
+            peak = 0.3 if at.astimezone(DK).hour in range(17, 21) else 0.1
+            part = {"spot": i, "supplier": 0.04, "grid": peak, "state": 0.14, "tax": 0.01}
+            out[at] = {**part, **(new if at.astimezone(DK).year == 2027 else {})}
+        return out
+
+    first = datetime(2027, 1, 1).date()
+    assert danish.changes(days(31, {}), first, DK) == {}
+    assert danish.changes(days(31, {"state": 0.13}), first, DK) == {"state": (0.14, 0.13)}
+    assert danish.changes(days(31, {"state": 0.1395}), first, DK) == {}  # afrunding
+    assert danish.changes(days(31, {"state": 0.13}, 30), first, DK) == {}  # kun en halv dag
+    assert danish.changes({}, first, DK) == {}
