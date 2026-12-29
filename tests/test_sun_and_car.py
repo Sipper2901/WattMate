@@ -3,6 +3,7 @@
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from homeassistant.exceptions import HomeAssistantError
 from pytest_homeassistant_custom_component.common import async_mock_service
 from test_integration import entry, prices  # noqa: F401
 
@@ -103,6 +104,31 @@ async def test_bilen_stopper_selv(hass, entry) -> None:  # noqa: F811
     hass.states.async_set("sensor.bil", "90", {"unit_of_measurement": "%"})
     await hass.async_block_till_done()
     assert len(off) == 1
+
+
+async def test_bilen_proever_igen_naar_stikket_ikke_svarer(hass, entry) -> None:  # noqa: F811
+    mate, tries = entry.runtime_data, []
+    sent = async_mock_service(hass, "notify", "mobile_app_a")
+    async_mock_service(hass, "switch", "turn_on")
+
+    async def turn_off(call) -> None:
+        tries.append(call)
+        if len(tries) == 1:
+            raise HomeAssistantError("svarer ikke")
+
+    hass.services.async_register("switch", "turn_off", turn_off)
+    hass.states.async_set("switch.lader", "off")
+    hass.states.async_set("sensor.bil", "60", {"unit_of_measurement": "%"})
+    mate.book.set_settings({"phones": ["mobile_app_a"]})
+    key = mate.book.save_machine(car(starter="switch.lader", tell=True))
+    await mate.changed()
+    await mate.begin(key)
+    hass.states.async_set("sensor.bil", "80", {"unit_of_measurement": "%"})
+    await hass.async_block_till_done()
+    assert len(tries) == 1 and not sent and mate.book.machines[key]["charging"]
+    hass.states.async_set("sensor.bil", "81", {"unit_of_measurement": "%"})
+    await hass.async_block_till_done()
+    assert len(tries) == 2 and len(sent) == 1 and not mate.book.machines[key]["charging"]
 
 
 async def test_rejse_gaester_og_sparet(hass, entry) -> None:  # noqa: F811

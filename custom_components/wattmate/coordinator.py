@@ -343,7 +343,11 @@ class WattMate:
         machine["charging"] = False
         starter = machine["starter"]
         if starter.split(".")[0] in ("switch", "input_boolean"):
-            await self._call(starter.split(".")[0], "turn_off", {"entity_id": starter})
+            try:
+                await self._call(starter.split(".")[0], "turn_off", {"entity_id": starter})
+            except BookError:  # den lader stadig, så prøv igen, næste gang batteriet melder sig
+                machine["charging"] = True
+                return
             text = self.say("full_text")
         else:
             text = "WattMate"
