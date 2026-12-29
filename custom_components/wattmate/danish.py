@@ -8,7 +8,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Iterable
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
 
 from .prices import QUARTER
@@ -21,6 +21,7 @@ VAT = 1.25
 UUID = re.compile(r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$", re.IGNORECASE)
 ROW = re.compile(r"^[\w.-]{1,80}$")  # id på netselskab og elaftale
 PARTS = ("spot", "supplier", "grid", "state", "tax")
+CHANGED = 0.002  # kr. pr. kWh. Mindre er afrunding
 
 
 def _dicts(rows: Any) -> Iterable[dict[str, Any]]:
@@ -103,6 +104,29 @@ def prices(data: Any) -> tuple[dict[datetime, float], dict[datetime, dict[str, f
             slots[start + QUARTER * i] = float(price)
             parts[start + QUARTER * i] = part
     return slots, parts
+
+
+def changes(
+    parts: dict[datetime, dict[str, float]], day: date, zone: tzinfo
+) -> dict[str, tuple[float, float]]:
+    """Det, der er blevet dyrere eller billigere fra dagen før: {del: (før, nu)} pr. kWh.
+
+    Samme klokkeslæt holdes op mod hinanden, for nettariffen skifter hen over dagen. Strømmen
+    selv er ikke med, for den er ny hver dag."""
+    days: tuple[dict[str, dict[str, float]], ...] = ({}, {})
+    for start, part in parts.items():
+        local = start.astimezone(zone)
+        if (day - local.date()).days in (0, 1):
+            days[1 - (day - local.date()).days][f"{local:%H:%M}"] = part
+    clocks = days[0].keys() & days[1].keys()
+    if len(clocks) < 92:  # en hel dag, også når uret stilles
+        return {}
+    out = {}
+    for key in PARTS[1:]:
+        old, new = (sum(d[c][key] for c in clocks) / len(clocks) for d in days)
+        if abs(new - old) >= CHANGED:
+            out[key] = (round(old, 4), round(new, 4))
+    return out
 
 
 def addresses(data: Any) -> list[dict[str, str | None]]:

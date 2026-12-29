@@ -66,7 +66,7 @@ Du behøver ikke de andre apps. Er en af dem ikke installeret, vises det, der h�
 
 ## Elprisen
 
-**I Danmark:** Tryk på **Find min elaftale**. WattMate finder dit netselskab ud fra hjemmets placering i Home Assistant. Passer det ikke, så skriv din adresse. Vælg derefter elselskab og aftale. Prisen er med tillæg, nettarif, Energinets tariffer, elafgift og moms, og du kan se, hvad hver time består af. Abonnementer er ikke med i prisen pr. kWh.
+**I Danmark:** Tryk på **Find min elaftale**. WattMate finder dit netselskab ud fra hjemmets placering i Home Assistant. Passer det ikke, så skriv din adresse. Vælg derefter elselskab og aftale. Prisen er med tillæg, nettarif, Energinets tariffer, elafgift og moms, og du kan se, hvad hver time består af. Abonnementer er ikke med i prisen pr. kWh. Priserne hentes hver dag, så nye nettariffer, afgifter og tillæg kommer med af sig selv, og WattMate skriver, når de ændrer sig, eller hvis din aftale ikke findes mere. Har du en fast pris eller skrevet tallene selv, skal du selv rette dem.
 
 Priser og aftaler kommer fra [Strømligning](https://stromligning.dk) (CC BY-NC 4.0). Sammenlign med din regning, for en aftale kan have særlige vilkår.
 

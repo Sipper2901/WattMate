@@ -216,3 +216,11 @@ def test_en_ny_koersel_efter_en_genstart() -> None:
     book.cycle(key, None, "run", "kort", PRICES, start, DK)
     row = book.cycle(key, "run", "finished", "", PRICES, start + timedelta(hours=1), DK)
     assert row["program"] == "kort" and row["start"] == start.isoformat() and not row["timed"]
+
+
+def test_maaneden_foelger_uret_derhjemme() -> None:
+    """Kl. 00.30 den 1. januar er stadig december i UTC."""
+    book = Book(zone=ZoneInfo("Europe/Copenhagen"))
+    run = {"start": "2026-12-31T23:30:00+00:00", "cost": 1.0, "usual": 3.0, "measured": True}
+    book._save(run, 1)
+    assert book.saved == {"2027-01": [2.0, 0.0]}

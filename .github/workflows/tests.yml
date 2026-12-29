@@ -25,6 +25,16 @@ jobs:
       - run: python .github/requirements.py > ha.txt && pip install -r ha.txt
       - run: ruff check . && ruff format --check .
       - run: python -m pytest tests -q
+  # Fejl i skærmens kode, som testene ikke trykker sig frem til
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --prefix .github/lint
+      - run: .github/lint/node_modules/.bin/eslint -c .github/lint/eslint.config.mjs custom_components/wattmate/frontend
   # Et rigtigt Home Assistant og en rigtig browser, der trykker løs på siden og kortet
   browser:
     if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'

@@ -58,3 +58,16 @@ test("alle måder at vise prisen på virker, også uden priser og forbrug", asyn
     assert.ok(!/undefined|NaN|<b>:/.test(html), `${design}: ${html}`);
   }
 });
+test("nye tariffer og en lukket aftale vises", () => {
+  const code = read("frontend/wattmate.js");
+  const news = new Function("esc", "return function () {" + code.match(/ {2}dealNews\(\) \{\n([\s\S]*?)\n {2}\}\n/)[1] + "}")(String);
+  const app = (data) => ({ data, admin: true, _hass: { language: "da" }, num: (n) => String(Math.round(n * 10) / 10), t: (k, v) => say(0, k, v) });
+  assert.equal(news.call(app({ gone: false, change: null })), "");
+  assert.equal(news.call(app({})), "");
+  const html = news.call(app({ gone: true, change: { day: "2027-01-01", parts: { state: [0.14375, 0.13125], grid: [0.1, 0.2] } } }));
+  assert.match(html, /1\. januar/);
+  assert.match(html, /🔻 Energinet: 14\.4 → 13\.1 øre/);
+  assert.match(html, /🔺 Netselskab: 10 → 20 øre/);
+  assert.match(html, /data-act="deal"/);
+  assert.ok(!/undefined|\{/.test(html), html);
+});

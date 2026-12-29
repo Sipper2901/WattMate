@@ -733,7 +733,7 @@ class Base extends HTMLElement {
   /** Søjler time for time. Et tryk viser prisen, så farven aldrig er det eneste, der siger noget. */
   chart() {
     const rows = this.data.hours;
-    if (!rows.length) return `<div class="chart">${this.t("noPrices")}</div>`;
+    if (!rows.length) return `<div class="chart">${this.t(this.data.settings.price === "stromligning" ? "noDealPrices" : "noPrices")}</div>`;
     const values = rows.map((r) => r.price);
     const low = Math.min(0, ...values);
     const span = Math.max(0, ...values) - low || 1;
@@ -861,9 +861,20 @@ class WattMatePanel extends Base {
     const { machines, settings } = this.data;
     const ask = this.admin ? "" : `<p class="sub">${this.t("askAdmin")}</p>`;
     if (!settings.price) return `<div class="empty"><div class="ico">⚡</div><p>${this.t("noSource")}</p>${ask || `<div class="acts" style="justify-content:center">${this.danish ? `<button class="btn go" data-act="deal">🇩🇰 ${this.t("findDeal")}</button>` : ""}<button class="btn ${this.danish ? "" : "go"}" data-act="settings">${this.t("choosePrice")}</button></div>`}</div>`;
-    return `${priceView(this, this.look.design || "bars")}${daysView(this)}${this.suggest()}
+    return `${priceView(this, this.look.design || "bars")}${daysView(this)}${this.dealNews()}${this.suggest()}
       ${this.data.paused ? `<div class="best">🧳 ${this.t("pausedTrip")}</div>` : ""}<h2>${this.t("machines")}</h2>${this.admin ? this.data.found.map((x) => `<div class="machine"><div class="top"><span class="ico" aria-hidden="true">${KINDS[x.kind][0]}</span><div class="t"><b>${esc(x.name)}</b><small>${this.t("foundOwn")}</small></div></div><div class="acts"><button class="btn go" data-act="add-found" data-id="${esc(x.id)}">＋ ${this.t("addThis")}</button></div></div>`).join("") : ""}${machines.map((m) => this.card(m)).join("") || (this.admin && this.data.found.length ? "" : `<div class="empty">${this.t("noMachines")}${ask}</div>`)}
       ${this.admin ? `<div class="acts"><button class="btn go" data-act="new-machine">＋ ${this.t("addMachine")}</button></div>` : ""}`;
+  }
+
+  /** Er aftalen væk fra listen, eller er der nye tariffer? */
+  dealNews() {
+    const { gone, change } = this.data;
+    const lost = gone ? `<div class="best"><b>⚠️ ${this.t("dealGone")}</b><br>${this.t("dealGoneHint")}${this.admin ? `<div class="acts"><button class="btn go" data-act="deal">${this.t("changeDeal")}</button></div>` : ""}</div>` : "";
+    if (!change) return lost;
+    const day = new Date(`${change.day}T12:00:00`).toLocaleDateString(this._hass.language || "en", { day: "numeric", month: "long" });
+    const ore = (n) => this.num(n * 100, 1);
+    const lines = Object.entries(change.parts).map(([k, [old, now]]) => `<br>${now > old ? "🔺" : "🔻"} ${this.t(`p_${k}`)}: ${this.t("oreChange", { old: ore(old), now: ore(now) })}`).join("");
+    return `${lost}<div class="best"><b>${this.t("newRates", { day })}</b>${lines}<br><small>${this.t("newRatesHint")}</small></div>`;
   }
 
   /** Ligner en måler hele huset, så spørg én gang. */

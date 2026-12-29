@@ -256,12 +256,14 @@ def _middle(rows: list[float]) -> float:
 class Book:
     """Al data som almindelige ordbøger, så den kan gemmes direkte."""
 
-    def __init__(self, data: Mapping[str, Any] | None = None) -> None:
+    def __init__(self, data: Mapping[str, Any] | None = None, zone: tzinfo = UTC) -> None:
         data = deepcopy(dict(data or {}))
+        self.zone = zone  # måneder følger uret derhjemme
         self.machines: dict[str, dict[str, Any]] = data.get("machines") or {}
         self.runs: list[dict[str, Any]] = data.get("runs") or []
         self.settings: dict[str, Any] = {**SETTINGS, **(data.get("settings") or {})}
         self.paused = bool(data.get("paused"))  # vi er på rejse, så intet starter af sig selv
+        self.news = str(data.get("news") or "")  # den dag, der sidst er sagt nye tariffer om
         # Sparet pr. måned: {"2026-12": [målt, skønnet]}. Tallene bliver, når kørsler ryger ud
         self.saved: dict[str, list[float]] = data.get("saved") or {}
         if "saved" not in data:
@@ -305,17 +307,18 @@ class Book:
             "settings": self.settings,
             "saved": self.saved,
             "paused": self.paused,
+            "news": self.news,
         }
 
     # --- backup ----------------------------------------------------------------------------
 
     @classmethod
-    def restore(cls, data: Any) -> Book:
+    def restore(cls, data: Any, zone: tzinfo = UTC) -> Book:
         """En bog fra en fil, man selv har valgt. Alt bliver tjekket, som var det skrevet ind.
 
         Planer kommer ikke med, for de kan være forældede, og de kan tænde noget."""
         try:
-            raw, book = cls(data), cls()
+            raw, book = cls(data, zone), cls(zone=zone)
             for key, machine in raw.machines.items():
                 quiet = machine["quiet"] or [None, None]
                 row = {
@@ -717,7 +720,8 @@ class Book:
         """Læg det til, der er sparet mod dagens gennemsnit."""
         if run["cost"] is None or run["usual"] is None:
             return
-        row = self.saved.setdefault(run["start"][:7], [0.0, 0.0])
+        start = datetime.fromisoformat(run["start"]).astimezone(self.zone)
+        row = self.saved.setdefault(f"{start:%Y-%m}", [0.0, 0.0])
         i = 0 if run["measured"] else 1
         row[i] = round(row[i] + sign * (run["usual"] - run["cost"]), 4)
 
