@@ -10,6 +10,7 @@ from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_mock_service
 from test_danish import record
 
+from custom_components.wattmate import house
 from custom_components.wattmate.const import DOMAIN, EVENT_DONE
 
 
@@ -395,3 +396,16 @@ async def test_siger_til_naar_priserne_mangler(hass, entry, freezer) -> None:
         freezer.move_to(f"2026-12-28T{clock}:00+00:00")
         await mate._minute(mate.now)
         assert len(sent) == told, clock
+
+
+async def test_et_umuligt_tidspunkt(hass, entry, hass_ws_client) -> None:
+    answer = await ask(await hass_ws_client(hass), "run", {"id": "x", "start": "0001-01-01"})
+    assert answer["error"]["code"] == "time"
+
+
+async def test_et_navn_der_er_et_tal(hass, entry) -> None:
+    """Et script kan give en enhed et tal som navn. Det må ikke vælte listerne."""
+    for name in (2, "Hus"):
+        more = {"friendly_name": name, "unit_of_measurement": "W", "device_class": "power"}
+        hass.states.async_set(f"sensor.watt_{name}".lower(), "5", more)
+    assert [r["name"] for r in house.meters(hass)] == ["2", "Hus"]

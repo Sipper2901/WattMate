@@ -7,7 +7,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Any
 
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import HomeAssistant, State, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.translation import async_get_translations
@@ -56,8 +56,12 @@ def parts(hass: HomeAssistant, starter: str) -> dict[str, str]:
 
 
 def _programs(hass: HomeAssistant, known: dict[str, str]) -> list[str]:
-    state = hass.states.get(known.get("program", ""))
-    return [str(x) for x in (state.attributes.get("options") or [])] if state else []
+    return _options(hass.states.get(known.get("program", "")))
+
+
+def _options(state: State | None) -> list[str]:
+    options = state.attributes.get("options") if state else None
+    return [str(x) for x in options] if isinstance(options, list | tuple) else []
 
 
 @callback
@@ -147,7 +151,7 @@ def plain(hass: HomeAssistant, machine: dict[str, Any]) -> dict[str, Any]:
         "state": "run" if machine["run"] else "ready" if ready else None,
         "remote": None,
         "program": None if chooser is None or chooser.state in GONE else chooser.state,
-        "programs": [str(x) for x in chooser.attributes.get("options") or []] if chooser else [],
+        "programs": _options(chooser),
         "names": machine["chooser"] or None,
         "delay": False,
         "starts": None, "finish": None, "progress": None,

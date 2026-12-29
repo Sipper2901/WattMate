@@ -164,6 +164,9 @@ def _run(raw: Mapping[str, Any]) -> dict[str, Any]:
     start, end = (datetime.fromisoformat(raw[k]) for k in ("start", "end"))
     if not (ROW_ID.match(raw["id"]) and start.tzinfo and end.tzinfo and start < end):
         raise BookError("backup")
+    # En kørsel på tusind år ville fylde hele hukommelsen med kvarterer
+    if start.year < 2000 or end.year > 2100 or end - start > timedelta(days=366):
+        raise BookError("backup")
     kwh = _number(raw["kwh"], 0, 1_000_000)
     if kwh is None or raw["kind"] not in KINDS:
         raise BookError("backup")
@@ -345,7 +348,7 @@ class Book:
                 for t in raw.settings["tariffs"]
             ]
             book.set_settings({**raw.settings, "tariffs": tariffs})
-        except (AttributeError, IndexError, KeyError, TypeError, ValueError) as err:
+        except (AttributeError, LookupError, OverflowError, TypeError, ValueError) as err:
             raise BookError("backup") from err
         return book
 

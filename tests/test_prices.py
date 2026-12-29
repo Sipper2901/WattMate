@@ -105,3 +105,10 @@ def test_egne_graenser() -> None:
     # Den, der ikke er valgt, følger stadig dagen
     assert levels(0.5, None) == ["normal", "normal", "dear"]
     assert levels(None, 2) == ["cheap", "dear", "dear"]
+
+
+@pytest.mark.parametrize("when", ["0001-01-01T00:00:00", "9999-12-31T23:59:59-12:00"])
+def test_en_umulig_dato(when) -> None:
+    """Nogle sensorer skriver år 1, når de ikke ved det. Resten af priserne skal stadig bruges."""
+    rows = [{"hour": when, "price": 1}, {"hour": DAY.isoformat(), "price": 2}]
+    assert set(read({"raw_today": rows}, "kr/kWh", DK).values()) <= {2}
