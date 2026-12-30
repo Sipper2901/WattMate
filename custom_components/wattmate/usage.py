@@ -37,6 +37,8 @@ SHOWN: dict[str, tuple[str, float]] = {
 WATER = re.compile(r"vand(?!varm)|water|drik")
 HEAT = re.compile(r"varme|heat|fjern|district|gas|kamstrup|multical")
 QUIET = 6  # timer i træk
+EVENING, MORNING = 23, 6  # natten er fra kl. 23 til kl. 6
+PAIRED = 28  # så mange dage skal være målt begge år, før de bliver sammenlignet
 NIGHT = range(5)  # timerne fra midnat, hvor der burde være stille
 DRIP = 0.001  # m³ i timen. Mindre kan være en dryppende hane eller en unøjagtig måler
 BIG_DAY = {"water": 0.15, "heat": 8.0}  # så mange m³ eller kWh mere end normalt siges der til om
@@ -253,6 +255,69 @@ def months(
         out.append({"month": f"{begin:%Y-%m}", "kwh": row["kwh"], "cost": cost})
         end = begin
     return out[::-1]
+
+
+def night(
+    house: Hours, meters: Iterable[tuple[str, Hours]], prices: Mapping[float, float], now: datetime
+) -> dict[str, Any] | None:
+    """Hvad den seneste hele nat blev brugt på. None = der er ikke målt."""
+    end = now.replace(hour=MORNING, minute=0, second=0, microsecond=0)
+    if now < end + timedelta(hours=1):  # den sidste time er ikke gjort op endnu
+        end -= timedelta(days=1)
+    begin = (end - timedelta(days=1)).replace(hour=EVENING)
+    span = begin.timestamp(), end.timestamp()
+
+    def row(name: str, hours: Hours) -> dict[str, Any]:
+        used = total(hours, prices, *span)
+        return {"name": name, "kwh": used["kwh"], "cost": used["cost"]}
+
+    whole = row("", house) if any(span[0] <= h < span[1] for h in house) else None
+    rows = [r for name, hours in meters if (r := row(name, hours))["kwh"] >= 0.01]
+    if whole is None and not rows:
+        return None
+    rows.sort(key=lambda r: -r["kwh"])
+    left, known = None, sum(r["kwh"] for r in rows)
+    if whole and rows and whole["kwh"] - known >= 0.01:
+        kwh = round(whole["kwh"] - known, 3)
+        cost = None if whole["cost"] is None else round(whole["cost"] * kwh / whole["kwh"], 2)
+        left = {"name": "", "kwh": kwh, "cost": cost}
+    return {"day": f"{end:%Y-%m-%d}", "house": whole, "rest": left, "rows": rows}
+
+
+def _year_before(day: date) -> date:
+    leap = (day.month, day.day) == (2, 29)
+    return day.replace(year=day.year - 1, day=28 if leap else day.day)
+
+
+def against_last_year(
+    days: Mapping[date, float], prices: Mapping[float, float], now: datetime
+) -> dict[str, Any] | None:
+    """Det seneste år mod året før. Kun de dage, der er målt begge år, bliver talt med."""
+    first = min(days, default=now.date())  # den dag, målingen begyndte, er ikke hel
+    rows: dict[str, dict[str, Any]] = {}
+    paired = 0
+    for back in range(365, 0, -1):
+        day = now.date() - timedelta(days=back)
+        old = _year_before(day)
+        if old <= first or day not in days or old not in days:
+            continue
+        paired += 1
+        month = f"{day:%Y-%m}"
+        row = rows.setdefault(month, {"month": month, "now": 0.0, "before": 0.0})
+        row["now"] += days[day]
+        row["before"] += days[old]
+    if paired < PAIRED:
+        return None
+    used, before = (sum(r[k] for r in rows.values()) for k in ("now", "before"))
+    recent = [p for h, p in prices.items() if h >= now.timestamp() - 30 * 24 * HOUR]
+    cost = round((used - before) * sum(recent) / len(recent), 2) if recent else None
+    months = [
+        {**r, "now": round(r["now"], 1), "before": round(r["before"], 1)} for r in rows.values()
+    ]
+    return {
+        "days": paired, "now": round(used, 1), "before": round(before, 1), "cost": cost,
+        "months": months,
+    }  # fmt: skip
 
 
 @callback
@@ -490,6 +555,7 @@ class Usage:
         self.hass = hass
         self._hours: dict[str, Hours] = {}
         self._day: date | None = None
+        self._days: tuple[Any, dict[date, float]] = (None, {})
         self._lock = asyncio.Lock()
 
     async def _ask(self, ids: set[str], start: float, period: str) -> dict[str, list[Any]]:
@@ -543,6 +609,25 @@ class Usage:
             for hour, parts in fresh.items():
                 out[key].setdefault(hour, sum(parts))
         return out
+
+    async def days(self, ids: Iterable[str], now: datetime) -> dict[date, float]:
+        """kWh for hver hel dag i to år, alle målerne lagt sammen. Læses én gang om dagen."""
+        chosen = {i for i in ids if i}
+        if not chosen or "recorder" not in self.hass.config.components:
+            return {}
+        key = (now.date(), frozenset(chosen))
+        async with self._lock:
+            if self._days[0] != key:
+                begin = now.replace(hour=0, minute=0, second=0, microsecond=0)
+                found = await self._ask(chosen, (begin - timedelta(days=732)).timestamp(), "day")
+                out: dict[date, float] = {}
+                for row in (r for rows in found.values() for r in rows):
+                    if (value := _value(row)) is not None:
+                        day = datetime.fromtimestamp(row["start"], now.tzinfo).date()
+                        kwh = value if row.get("change") is not None else value * 24
+                        out[day] = out.get(day, 0.0) + kwh
+                self._days = key, out
+            return dict(self._days[1])
 
 
 def _value(row: Mapping[str, Any]) -> float | None:
@@ -611,16 +696,14 @@ async def overview(
         state = hass.states.get(meter["id"])
         name = meter["name"] or (str(state.name) if state else meter["id"])
         rows.append({**meter, "name": name, **summary(found.get(meter["id"], {}), prices, now)})
+    each = [(r["name"], found.get(r["id"], {})) for r in rows if r["show"]]
     return {
         "house": summary(whole, prices, now) if grid else None,
         "bill": bill(whole, prices, fees, now),
         "months": months(whole, prices, fees, now),
-        "hidden": hidden(
-            whole,
-            ((r["name"], found.get(r["id"], {})) for r in rows if r["show"]),
-            prices,
-            now,
-        ),
+        "years": against_last_year(await usage.days(grid, now), prices, now),
+        "hidden": hidden(whole, each, prices, now),
+        "night": night(whole, each, prices, now),
         "meters": sorted(rows, key=lambda r: -r["periods"]["month"]["kwh"]),
         "other": candidates(hass, [*grid, *(m["id"] for m in meters)]),
         "flows": flowing,

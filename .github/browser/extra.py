@@ -27,7 +27,12 @@ MONTHS = """([months, bill]) => {
   const seek = (root) => root.querySelector("wattmate-panel") || [...root.querySelectorAll("*")]
     .map((x) => x.shadowRoot && seek(x.shadowRoot)).find(Boolean);
   const app = seek(document);
-  app.usage = { ...app.usage, months, bill };
+  const years = { days: 300, now: 3010, before: 3422, cost: -1030.5,
+    months: months.slice(-3).map((m) => ({ month: m.month, now: 280, before: 330 })) };
+  const row = (name, kwh, cost) => ({ name, kwh, cost });
+  const night = { day: "2026-12-30", house: row("", 3.5, 7), rest: row("", 2.8, null),
+    rows: [row("TV <b>", 0.7, 1.4)] };
+  app.usage = { ...app.usage, months, bill, years, night };
   app.draw();
 }"""
 
@@ -150,6 +155,10 @@ async def run(page: Any, house: Any, base: str) -> None:
     await page.get_by_text("Over jeres grænse på 900").wait_for()
     await page.locator(".months").scroll_into_view_if_needed()
     await shot("maaneder")
+    await page.get_by_text("Du har brugt 412 kWh mindre.").scroll_into_view_if_needed()
+    await shot("to-aar")
+    await page.get_by_text("TV <b>").scroll_into_view_if_needed()
+    await shot("nat")
     await house.ask({**limit, "data": {"settings": {"budget": 0}}})
 
     flow = {"id": "sensor.vandmaaler", "kind": "water", "name": "Vandmåler"}

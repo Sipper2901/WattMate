@@ -19,6 +19,7 @@ from custom_components.wattmate.book import Book, BookError
 from custom_components.wattmate.usage import (
     HOUR,
     Usage,
+    against_last_year,
     bill,
     energy_flows,
     flow_candidates,
@@ -41,6 +42,27 @@ def meta(entity, unit, *, counter):
         "has_sum": counter,
         "mean_type": StatisticMeanType.NONE if counter else StatisticMeanType.ARITHMETIC,
     }  # fmt: skip
+
+
+async def test_to_aar_fra_databasen(recorder_mock, hass) -> None:
+    await async_setup_component(hass, "homeassistant", {})
+    now = dt_util.now()
+    first = now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=430)
+    times = [first + timedelta(hours=6 * i) for i in range(430 * 4)]
+    async_import_statistics(
+        hass,
+        meta("sensor.taeller", "Wh", counter=True),
+        [{"start": t, "state": 500.0 * i, "sum": 500.0 * i} for i, t in enumerate(times)],
+    )
+    await async_wait_recording_done(hass)
+    usage = Usage(hass)
+    days = await usage.days(["sensor.taeller", ""], now)
+    assert len(days) >= 429 and days[now.date() - timedelta(days=100)] == pytest.approx(2, abs=0.6)
+    found = against_last_year(days, {}, now)
+    assert found["days"] >= 60 and found["now"] == pytest.approx(found["before"], rel=0.05)
+    with patch.object(usage, "_ask", side_effect=AssertionError):  # læses kun én gang om dagen
+        assert await usage.days(["sensor.taeller"], now) == days
+    assert await usage.days([], now) == {}
 
 
 async def test_fra_databasen(recorder_mock, hass) -> None:
