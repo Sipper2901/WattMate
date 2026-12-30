@@ -22,6 +22,15 @@ ANSWER = """(prices) => {
 }""".replace("IDENT", IDENT)
 
 
+MONTHS = """([months, bill]) => {
+  const seek = (root) => root.querySelector("wattmate-panel") || [...root.querySelectorAll("*")]
+    .map((x) => x.shadowRoot && seek(x.shadowRoot)).find(Boolean);
+  const app = seek(document);
+  app.usage = { ...app.usage, months, bill };
+  app.draw();
+}"""
+
+
 async def run(page: Any, house: Any, base: str) -> None:
     async def shot(name: str) -> None:
         if folder := os.environ.get("SHOTS"):
@@ -31,6 +40,25 @@ async def run(page: Any, house: Any, base: str) -> None:
     async def saved() -> dict[str, Any]:
         ask = {"type": "wattmate/do", "action": "usage", "data": {}}
         return (await house.ask(ask))["flows"][0]
+
+    # Måned for måned, og grænsen for regningen. Tallene er givet, for der er intet målt her
+    limit = {"type": "wattmate/do", "action": "settings"}
+    months = [
+        {"month": f"2025-{m:02}", "kwh": 300 + 9 * m, "cost": 600 + 40 * m} for m in range(2, 13)
+    ]
+    now = {"month": "2026-01", "fees": 90, "now": {"kwh": 90, "cost": 210, "missing": 0},
+           "about": {"kwh": 430, "cost": 1110, "sum": 1200}, "last": None}  # fmt: skip
+    await house.ask({**limit, "data": {"settings": {"budget": 900}}})
+    await page.goto(f"{base}/wattmate", timeout=90000)
+    await page.locator("[data-act=tab][data-id=usage]").click(timeout=60000)
+    await page.locator("[data-act=usage-choose]").wait_for()
+    await page.evaluate(MONTHS, [months, now])
+    await page.locator(".months .about").wait_for()
+    assert await page.locator(".months > div").count() == 12
+    await page.get_by_text("Over jeres grænse på 900").wait_for()
+    await page.locator(".months").scroll_into_view_if_needed()
+    await shot("maaneder")
+    await house.ask({**limit, "data": {"settings": {"budget": 0}}})
 
     flow = {"id": "sensor.vandmaaler", "kind": "water", "name": "Vandmåler"}
     data = {"settings": {"flows": [flow]}}

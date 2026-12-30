@@ -119,6 +119,15 @@ SAY = {
     "part_grid": ("Netselskabet", "Grid company"),
     "part_state": ("Energinet", "Energinet"),
     "part_tax": ("Elafgiften", "Electricity tax"),
+    "bill": ("Elregningen bliver høj", "The electricity bill is getting high"),
+    "bill_about": (
+        "Måneden ser ud til at ende på ca. {cost}. Jeres grænse er {limit}.",
+        "The month looks like ending at about {cost}. Your limit is {limit}.",
+    ),
+    "bill_over": (
+        "I har brugt strøm for {cost} i denne måned. Jeres grænse er {limit}.",
+        "You've used power for {cost} this month. Your limit is {limit}.",
+    ),
     "deal_gone": ("Din elaftale findes ikke længere", "Your electricity deal no longer exists"),
     "deal_gone_text": (
         "Den er ikke på listen mere, så prisen kan være forkert. Vælg den igen i WattMate.",
@@ -291,6 +300,7 @@ class WattMate:
         self._place = ""  # det elnet, prognosen er hentet for
         self._green: datetime | None = None  # næste gang, prognosen hentes
         self._night: date | None = None  # den dag, der sidst er set efter vand
+        self._billed: date | None = None  # og efter regningen
         self._energy = ""  # husets måler fra Home Assistants energi-overblik
         self._stop_watch: CALLBACK_TYPE | None = None
         self.usage = Usage(hass)
@@ -1661,6 +1671,7 @@ class WattMate:
         await self.fetch()  # spørger kun, når det er tid
         await self._silent(local)
         await self._water(local)
+        await self._bill(local)
         await self._battery(local)
         if local.minute % 15 == 1:  # lige efter nye priser
             await self._free(local)
@@ -1996,6 +2007,26 @@ class WattMate:
 
     async def test(self) -> int:
         return await self._push("WattMate", "⚡ ✓", "wattmate-test", level="now")
+
+    async def _bill(self, local: datetime) -> None:
+        """Bliver månedens strøm dyrere, end man vil have? Ses der efter én gang om dagen."""
+        if self._billed == local.date() or not 9 <= local.hour < 21:
+            return
+        self._billed = local.date()
+        if not self.book.settings["budget"]:
+            self._billed = None  # sæt den i dag, og der bliver set efter i dag
+            return
+        try:
+            bill = (await self.used())["bill"]
+        except Exception:  # statistikken må ikke kunne vælte os
+            _LOGGER.warning("Regningen kunne ikke læses", exc_info=True)
+            return
+        if found := self.book.too_much(bill):
+            kind, cost = found
+            await self.changed()
+            limit = self.money(self.book.settings["budget"])
+            text = self.say(f"bill_{kind}", cost=self.money(cost), limit=limit)
+            await self._push(self.say("bill"), text, "wattmate-bill")
 
     async def _push(
         self,

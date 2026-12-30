@@ -7,11 +7,12 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from homeassistant.helpers import device_registry as dr
+from pytest_homeassistant_custom_component.common import async_mock_service
 from test_appliance import ECO, INTENSIV, Dishwasher, add
 from test_integration import ask, entry  # noqa: F401
 
 from custom_components.wattmate import sheet, usage
-from custom_components.wattmate.book import PERIODS, estimate
+from custom_components.wattmate.book import PERIODS, Book, estimate
 
 ZONE = ZoneInfo("Europe/Copenhagen")
 NOW = datetime(2026, 5, 31, 14, 30, tzinfo=ZONE)
@@ -191,3 +192,58 @@ async def test_model_og_favorit(hass, entry, hass_ws_client, aioclient_mock) -> 
     assert {r["program"] for r in rows} == {ECO, INTENSIV} and all(r["best"] for r in rows)
     await ask(ws, "run", {"id": row["id"]})
     assert any(c[1].get("program") == INTENSIV for c in dish.calls)  # favoritten bliver brugt
+
+
+def test_maaned_for_maaned() -> None:
+    now = datetime(2026, 4, 11, tzinfo=ZONE)
+    used = {now.timestamp() - 3600 * i: 1.0 for i in range(1, 24 * 90)}
+    rows = usage.months(used, dict.fromkeys(used, 2.0), 50, now)
+    assert [r["month"] for r in rows] == ["2026-02", "2026-03"]  # januar er ikke hel
+    assert rows[0] == {"month": "2026-02", "kwh": 672, "cost": 672 * 2 + 50}
+    # Kendes prisen kun for halvdelen, er der ingen penge på
+    half = usage.months(used, {h: 2.0 for h in used if h % 7200 == 0}, 50, now)
+    assert half[0]["cost"] is None and half[0]["kwh"] == 672
+    assert usage.months({}, {}, 0, now) == []
+    year = {now.timestamp() - 3600 * i: 1.0 for i in range(1, 24 * 500)}
+    assert [r["month"] for r in usage.months(year, {}, 0, now)][0::11] == ["2025-04", "2026-03"]
+
+
+def test_for_hoej_regning() -> None:
+    book = Book()
+    row = {"month": "2026-12", "fees": 50, "now": {"cost": 300}, "about": {"sum": 900}}
+    assert book.too_much(row) is None  # ingen grænse
+    book.set_settings({"budget": "800"})
+    assert book.too_much(None) is None
+    assert book.too_much({**row, "about": None}) is None
+    assert book.too_much(row) == ("about", 900) and book.too_much(row) is None
+    assert Book(book.dump()).too_much(row) is None  # heller ikke efter en genstart
+    spent = {**row, "now": {"cost": 760}}
+    assert book.too_much(spent) == ("over", 810) and book.too_much(spent) is None
+    assert book.too_much(row) is None  # skønnet bliver ikke sagt bagefter
+    assert book.too_much({**row, "month": "2027-01"}) == ("about", 900)
+    book.set_settings({"budget": 850})
+    assert book.too_much(row) == ("about", 900)
+
+
+async def test_besked_om_regningen(hass, entry, freezer) -> None:  # noqa: F811
+    mate, sent = entry.runtime_data, async_mock_service(hass, "notify", "mobile_app_a")
+    row = {"month": "2026-12", "fees": 0, "now": {"cost": 300}, "about": {"sum": 912.5}}
+    calls = []
+
+    async def used(_self):
+        calls.append(1)
+        return {"bill": row}
+
+    async def at(clock):
+        freezer.move_to(f"2026-12-{clock}+00:00")
+        await mate._bill(mate.now.astimezone(mate.zone))
+        await hass.async_block_till_done()
+
+    with patch.object(type(mate), "used", used):
+        await at("20T12:00")
+        assert not calls
+        mate.book.set_settings({"budget": 800, "phones": ["mobile_app_a"]})
+        for clock in ("20T05:00", "20T12:01", "20T12:02", "21T12:00", "22T22:00"):
+            await at(clock)
+    assert len(calls) == 2 and len(sent) == 1
+    assert "912" in sent[0].data["message"] and "800" in sent[0].data["message"]
