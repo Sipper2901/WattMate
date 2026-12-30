@@ -1629,7 +1629,7 @@ class WattMate:
             self.read_prices()
             self.tell()
         for key, machine in list(self.book.machines.items()):
-            if machine["battery"] == entity:
+            if machine["battery"] == entity and key in self.book.machines:
                 self.read_levels()
                 await self._charged(key)
         save = self._measure(entity)
