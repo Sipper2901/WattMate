@@ -10,9 +10,10 @@ from copy import deepcopy
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
 
-from . import bid, danish
+from . import bid, danish, drive
 from .const import FLOWS
-from .prices import QUARTER, Prices, floor, within
+from .cost import WAYS
+from .prices import QUARTER, Prices, ceil, floor, moment, within
 
 MAX_MACHINES, MAX_RUNS = 100, 200
 MAX_SHAPE = 2000  # kvarterer, der huskes af en kørsel. Det er tre uger
@@ -100,6 +101,9 @@ SETTINGS: dict[str, Any] = {
     "left": True,  # sig til, når noget ser ud til at være glemt tændt
     "grow": True,  # sig til, når der bliver brugt mere hele døgnet
     "free": True, "free_to": None,  # sig til, når prisen er under så meget. None = appens grænse
+    "things": [],  # egne ting til "Hvad koster det?": {"id", "name", "watts", "minutes", "litres",
+    # "hot"}
+    "hot": "", "hot_price": None,  # hvad der varmer vandet, og prisen pr. kWh varme (se cost.py)
     "battery": None,  # husbatteriet: {"size", "power", "loss", "keep", "wear", "sensor"}
     "colors": [],  # egne farver til billig, mellem og dyr. Tom = appens
 }  # fmt: skip
@@ -181,6 +185,29 @@ def _tariff(raw: Mapping[str, Any]) -> dict[str, Any]:
         raise BookError("tariff")
     season = raw.get("season") if raw.get("season") in ("winter", "summer") else ""
     return {"from": first, "to": last, "price": price, "season": season}
+
+
+def _days(raw: Any) -> list[int | None]:
+    """Hvornår bilen skal køre, mandag til søndag. Et tal er minutter efter midnat."""
+    rows = raw if isinstance(raw, list) else []
+    if len(rows) not in (0, 7):
+        raise BookError("invalid")
+    return [clock(_time_text(x) if isinstance(x, int) else x) for x in rows] or [None] * 7
+
+
+def _thing(raw: Mapping[str, Any]) -> dict[str, Any]:
+    """Noget, man selv vil kende prisen på."""
+    if not (name := _text(raw.get("name"))):
+        raise BookError("name")
+    ident = str(raw.get("id") or "")
+    return {
+        "id": ident if ROW_ID.match(ident) else uuid.uuid4().hex[:12],
+        "name": name,
+        "watts": _number(_plain(raw.get("watts")), 0, 50_000) or 0.0,
+        "minutes": _number(_plain(raw.get("minutes")), 0, 10_000) or 0.0,
+        "litres": _number(_plain(raw.get("litres")), 0, 100_000) or 0.0,
+        "hot": raw.get("hot") is True,
+    }
 
 
 def _time_text(minutes: int | None) -> str | None:
@@ -300,6 +327,11 @@ def _deal(raw: Any) -> dict[str, Any] | None:
     }
 
 
+def _pausable(starter: str) -> bool:
+    """Kan den både tændes og slukkes? En knap eller et script kan kun sætte noget i gang."""
+    return starter.split(".")[0] in ("switch", "input_boolean")
+
+
 def _iso(when: datetime) -> str:
     return when.astimezone(UTC).isoformat()
 
@@ -367,6 +399,8 @@ class Book:
         self.grown: dict[str, list[Any]] = data.get("grown") or {}
         # Det, der er sagt til om, som er glemt tændt: {måleren: hvornår den begyndte}
         self.left: dict[str, float] = data.get("left") or {}
+        self.charges: dict[str, dict[str, Any]] = {}  # bilernes ladeplaner. Gemmes ikke
+        self.goals: dict[str, float] = {}  # målet for næste tur, når den har sit eget
         self.levels: dict[str, float] = {}  # bilens batteri lige nu i procent. Gemmes ikke
         for key, machine in self.machines.items():
             for name, empty in (
@@ -376,8 +410,13 @@ class Book:
                 ("target", 80.0),
                 ("label", 0.0),
                 ("sheet", None),
+                ("smart", False),
+                ("split", True),
+                ("tour", None),
+                ("drive", None),
             ):
                 machine.setdefault(name, empty)
+            machine.setdefault("days", [None] * 7)
             machine.setdefault("charging", False)
             machine.setdefault("watch", machine["kind"] in STEADY)
             machine.setdefault("odd", None)
@@ -476,6 +515,7 @@ class Book:
                 machine["odd"] = now["odd"] if machine["watch"] else None
             if machine["starter"] == now["starter"]:
                 machine["plan"], machine["cycle"] = now["plan"], now["cycle"]
+                machine["tour"], machine["drive"] = now["tour"], now["drive"]
                 machine["charging"] = now["charging"]  # ellers stopper bilen ikke ved målet
             machine["told"] = now["told"]
 
@@ -556,6 +596,12 @@ class Book:
             "target": _number(raw.get("target"), 10, 100) or 80.0,
             "label": _number(raw.get("label"), 0, 1000) or 0.0,  # kWh pr. 100 gange, fra mærket
             "sheet": old.get("sheet") if same and kind == old.get("kind") else None,
+            # Hvornår bilen skal køre, og om WattMate selv skal lade den til da
+            "days": _days(raw.get("days")) if kind == "car" else [None] * 7,
+            "smart": raw.get("smart") is True and kind == "car" and _pausable(starter),
+            "split": raw.get("split") is not False,
+            "tour": old.get("tour") if kind == "car" else None,
+            "drive": old.get("drive") if same else None,
             "charging": bool(old.get("charging")) and same,
             "told": old.get("told"),
             "cycle": old.get("cycle") if same else None,
@@ -634,7 +680,125 @@ class Book:
             return None
         if level is None:
             return None
-        return round(max(machine["size"] * (machine["target"] - level) / 100 / LOSS, 0.1), 2)
+        return round(max(machine["size"] * (self.goal(key) - level) / 100 / LOSS, 0.1), 2)
+
+    # --- elbilen ---------------------------------------------------------------------------
+
+    def goal(self, key: str) -> float:
+        """Så fuld skal bilen være. En enkelt tur kan have sit eget mål."""
+        return self.goals.get(key) or float(self.machine(key)["target"])
+
+    def leaves(self, key: str, now: datetime, zone: tzinfo) -> datetime | None:
+        """Næste gang, bilen skal køre. Uden en ugeplan er det maskinens "færdig senest"."""
+        machine = self.machine(key)
+        if machine["kind"] != "car":
+            return None
+        days = machine["days"]
+        if machine["ready"] is not None and not any(d is not None for d in days):
+            days = [machine["ready"]] * 7
+        return drive.departure(days, machine["tour"], now, zone)
+
+    def _limit(self, key: str, now: datetime, zone: tzinfo, length: timedelta) -> datetime | None:
+        """Næste tur, som det kan nås at lade til i ét stykke."""
+        leaves = self.leaves(key, now, zone)
+        if leaves and leaves < ceil(now) + length:
+            leaves = self.leaves(key, leaves, zone)
+        return leaves
+
+    def set_tour(self, key: str, raw: Mapping[str, Any], now: datetime, zone: tzinfo) -> None:
+        """En dag, der er anderledes end ugeplanen. Uden et klokkeslæt bliver bilen hjemme."""
+        machine = self.machine(key)
+        if machine["kind"] != "car":
+            raise BookError("invalid")
+        if not raw.get("day"):
+            machine["tour"] = None
+            return
+        try:
+            day = date.fromisoformat(str(raw["day"]))
+        except ValueError as err:
+            raise BookError("time") from err
+        at, today = clock(raw.get("at")), now.astimezone(zone).date()
+        if not today <= day <= today + timedelta(days=7):
+            raise BookError("time")
+        if at is not None and moment(day, at, zone) <= now:
+            raise BookError("time")
+        target = _number(raw.get("target"), 10, 100)
+        machine["tour"] = {"day": day.isoformat(), "at": at, "target": target}
+
+    def charge(self, key: str, prices: Prices, now: datetime, zone: tzinfo) -> None:
+        """Læg ladeplanen til næste tur, og husk, hvor meget bilen har fået til den."""
+        machine = self.machine(key)
+        if (tour := machine["tour"]) and (
+            drive.expired(tour, now.astimezone(zone).date())
+            or (tour["at"] is not None
+                and moment(date.fromisoformat(tour["day"]), tour["at"], zone) <= now)
+        ):  # fmt: skip
+            machine["tour"] = None
+        until, tour = self.leaves(key, now, zone), machine["tour"] or {}
+        self.goals.pop(key, None)
+        if (
+            until
+            and tour.get("target")
+            and until.astimezone(zone).date().isoformat() == tour["day"]
+        ):
+            self.goals[key] = tour["target"]
+        if not machine["smart"] or until is None:
+            self.charges.pop(key, None)
+            return
+        state = machine["drive"]
+        if state is None or (state["for"] and datetime.fromisoformat(state["for"]) <= now):
+            on = bool(state and state["on"])
+            begun = state["begun"] if state else None
+            state = {"used": 0.0, "on": on, "begun": begun, "told": False, "rush": False}
+        machine["drive"] = state = {**state, "for": _iso(until)}
+        level = self.levels.get(key)
+        if level is not None and machine["size"]:
+            left = machine["size"] * (self.goal(key) - level) / 100 / LOSS
+        else:  # hvor fuld den er, vides ikke, så den får det, den plejer
+            left = machine["kwh"] - state["used"]
+        self.charges[key] = drive.plan(
+            self.beside(key, prices, now), now, until, max(left, 0.0),
+            machine["power"] or drive.CHARGER, zone, machine["split"], state["rush"],
+            _pair(machine["quiet"]),
+        )  # fmt: skip
+
+    def charging(
+        self, key: str, on: bool, prices: Prices, now: datetime, zone: tzinfo
+    ) -> dict[str, Any] | None:
+        """Laderen er lige tændt eller slukket. Svarer med kørslen, når den ikke har en måler."""
+        machine = self.machine(key)
+        state, begun = machine["drive"], (machine["drive"] or {}).get("begun")
+        if state is None:
+            return None
+        machine["charging"] = on
+        machine["drive"] = {**state, "on": on, "begun": _iso(now) if on else None}
+        if on or not begun:
+            return None
+        return self._charged(key, datetime.fromisoformat(begun), prices, now, zone)
+
+    def charged(self, key: str, time: timedelta) -> None:
+        """Bilen har ladet lidt mere. Bruges, når dens batteri ikke kan ses."""
+        machine = self.machine(key)
+        if (state := machine["drive"]) and state["on"]:
+            more = (machine["power"] or drive.CHARGER) * (time / timedelta(hours=1))
+            state["used"] = round(state["used"] + more, 3)
+
+    def _charged(
+        self, key: str, start: datetime, prices: Prices, now: datetime, zone: tzinfo
+    ) -> dict[str, Any] | None:
+        machine, hours = self.machine(key), (now - start) / timedelta(hours=1)
+        if machine["meter"] or not 0.02 < hours < 48:
+            return None
+        kwh = (machine["power"] or drive.CHARGER) * hours
+        average = prices.average(start, zone)
+        return self._add(
+            {
+                "machine": key, "name": machine["name"], "kind": machine["kind"],
+                "start": _iso(start), "end": _iso(now), "kwh": kwh, "measured": False,
+                "cost": prices.cost(start, flat(hours, kwh)),
+                "usual": None if average is None else average * kwh,
+            }
+        )  # fmt: skip
 
     def beside(self, key: str, prices: Prices, now: datetime) -> Prices:
         """Priserne, som de er for denne maskine, når de andres planer har taget deres.
@@ -647,6 +811,11 @@ class Book:
         for other, machine in self.machines.items():
             plan, run, cycle = machine["plan"], machine["run"], machine["cycle"]
             if other == key:
+                continue
+            if found := self.charges.get(other):
+                for slot, kwh in found["slots"].items():
+                    if slot + QUARTER > now:
+                        busy[slot] = busy.get(slot, 0) + kwh
                 continue
             if run or (cycle and not cycle.get("done")):
                 start = datetime.fromisoformat((run or cycle)["start"])
@@ -697,6 +866,8 @@ class Book:
         until = None
         if machine["starter"].startswith(APPLIANCE):
             until = now + AHEAD + QUARTER * len(shape)
+        if ready == -1 and (leaves := self._limit(key, now, zone, QUARTER * len(shape))):
+            return shape, zone, None, quiet, min(leaves, until or leaves)
         ready = machine["ready"] if ready == -1 else ready
         return shape, zone, ready, quiet, until
 
@@ -708,7 +879,13 @@ class Book:
         today = local.date().isoformat()
         minute = local.hour * 60 + local.minute
         idle = not (machine["run"] or machine["plan"])
-        if self.paused or not machine["daily"] or not idle or machine["told"] == today:
+        if (
+            self.paused
+            or machine["smart"]
+            or not machine["daily"]
+            or not idle
+            or machine["told"] == today
+        ):
             return None
         if not DAY[0] <= minute < DAY[1] or any(
             r["machine"] == key
@@ -719,6 +896,8 @@ class Book:
         shape = self.usual(key)["shape"]
         first = now.replace(second=0, microsecond=0)
         last = first + timedelta(minutes=DAY[1] - minute) + QUARTER * len(shape)
+        if leaves := self._limit(key, now, zone, QUARTER * len(shape)):
+            last = min(last, leaves)
         mine = self.beside(key, prices, now)
         best = mine.best(first, shape, zone, machine["ready"], _pair(machine["quiet"]), last)
         if best is None or best["start"] - first >= QUARTER:
@@ -1129,6 +1308,16 @@ class Book:
             for row in (*self.settings["flows"], *new["flows"]):
                 if row["id"] not in watched:
                     self.leaks.pop(row["id"], None)
+        if "things" in raw:
+            if not isinstance(raw["things"], list) or len(raw["things"]) > 40:
+                raise BookError("full")
+            new["things"] = [_thing(row) for row in raw["things"]]
+        if "hot" in raw:
+            if raw["hot"] not in WAYS:
+                raise BookError("invalid")
+            new["hot"] = raw["hot"]
+        if "hot_price" in raw:
+            new["hot_price"] = _number(raw["hot_price"], 0, 100)
         if "green" in raw:
             if raw["green"] not in ("", "mix", "green"):
                 raise BookError("invalid")
@@ -1162,6 +1351,24 @@ class Book:
                     out[kind] += run["usual"] - run["cost"]
         return {k: round(v, 2) for k, v in out.items()}
 
+    def charge_view(self, key: str) -> dict[str, Any] | None:
+        found, machine = self.charges.get(key), self.machine(key)
+        if found is None or (state := machine["drive"]) is None:
+            return None
+        names = ("kwh", "now", "cost", "direct", "short", "guess")
+        parts = [
+            {"start": _iso(p["start"]), "end": _iso(p["end"]), "kwh": round(p["kwh"], 1)}
+            for p in found["parts"]
+        ]
+        reach = None
+        if (level := self.levels.get(key)) is not None and machine["size"]:
+            reach = round(self.goal(key) - found["short"] * LOSS / machine["size"] * 100)
+            reach = max(reach, round(level))
+        return {
+            **{k: found[k] for k in names}, "until": _iso(found["until"]), "parts": parts,
+            "goal": self.goal(key), "reach": reach, "on": state["on"], "rush": state["rush"],
+        }  # fmt: skip
+
     def public(self, prices: Prices, now: datetime, zone: tzinfo) -> dict[str, Any]:
         """Til skærmen, med alt det regnet ud, som den skal vise."""
         machines = []
@@ -1184,7 +1391,7 @@ class Book:
                     **{
                         k: v
                         for k, v in machine.items()
-                        if k not in ("last", "run", "calm", "cycle", "told")
+                        if k not in ("last", "run", "calm", "cycle", "told", "drive")
                     },
                     "id": key,
                     "usual": {k: v for k, v in usual.items() if k != "shape"},
@@ -1197,6 +1404,7 @@ class Book:
                         "co2": mine.grams(best["start"], usual["shape"]),
                     },
                     "level": self.levels.get(key),
+                    "charge": self.charge_view(key),
                     "now": None if cost is None else round(cost, 4),
                     "co2": mine.grams(now, usual["shape"]),
                     "ends": ends,

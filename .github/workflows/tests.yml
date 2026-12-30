@@ -24,6 +24,7 @@ jobs:
       # Brug de udgaver, Home Assistant selv kræver. AI Task bygger på conversation, så dens pakker skal også med.
       - run: python .github/requirements.py > ha.txt && pip install -r ha.txt
       - run: ruff check . && ruff format --check .
+      - run: python .github/lint/calls.py
       - run: python -m pytest tests -q
   # Fejl i skærmens kode, som testene ikke trykker sig frem til
   lint:
@@ -35,6 +36,8 @@ jobs:
           node-version: 22
       - run: npm ci --prefix .github/lint
       - run: .github/lint/node_modules/.bin/eslint -c .github/lint/eslint.config.mjs custom_components/wattmate/frontend
+      # Kald med forkerte argumenter, og felter, som ingen skriver
+      - run: node .github/lint/check.mjs custom_components/wattmate/frontend custom_components/wattmate
   # Et rigtigt Home Assistant og en rigtig browser, der trykker løs på siden og kortet
   browser:
     if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'

@@ -12,7 +12,8 @@ from custom_components.wattmate.book import KINDS, SETTINGS, Book, BookError
 from custom_components.wattmate.prices import QUARTER, Prices
 
 START = datetime(2026, 12, 30, tzinfo=UTC)
-LEFT_OUT = ("plan", "run", "last", "cycle", "told", "odd", "calm", "charging", "sheet")
+LEFT_OUT = ("plan", "run", "last", "cycle", "told", "odd", "calm", "charging", "sheet",
+            "drive", "tour")  # fmt: skip
 
 
 def _machine(rnd: random.Random) -> dict:
@@ -24,6 +25,9 @@ def _machine(rnd: random.Random) -> dict:
         "trigger": rnd.choice(["", "binary_sensor.d"]), "auto": True,
         "ready": rnd.choice([None, "00:00", "23:59"]), "daily": rnd.random() < 0.5,
         "watts": rnd.choice(["", 1.55]), "pause": rnd.choice(["", 1.9]), "target": 80.5,
+        "days": rnd.choice([[], ["07:00"] * 5 + ["", None]]), "smart": rnd.random() < 0.7,
+        "split": rnd.random() < 0.5, "size": rnd.choice(["", 60]),
+        "battery": rnd.choice(["", "sensor.b"]), "power": rnd.choice(["", 11, 3.7]),
         **({"quiet_from": "22:00", "quiet_to": "06:30"} if rnd.random() < 0.5 else {}),
     }  # fmt: skip
 
@@ -40,6 +44,8 @@ def _settings(rnd: random.Random) -> dict:
         "colors": rnd.choice([[], ["#ABCDEF", "#000000", "#ffffff"]]), "flows": [flow],
         "meters": [{"id": "sensor.a", "name": "A"}, {"id": "sensor.a", "name": "B"}],
         "periods_each": ["year", "day", "nej"], "green": rnd.choice(["", "mix", "green"]),
+        "things": [{"name": "Spa", "watts": 2000, "minutes": 60, "litres": "1,5", "hot": True}],
+        "hot": rnd.choice(["", "heat", "pump"]), "hot_price": rnd.choice([None, 0, 0.8123]),
         "left": rnd.random() < 0.5,
         "grow": rnd.random() < 0.5, "house": rnd.choice(["", "-", "sensor.hus"]),
     }  # fmt: skip
@@ -49,7 +55,7 @@ def _settings(rnd: random.Random) -> dict:
 def _step(rnd: random.Random, book: Book, prices: Prices, now: datetime) -> None:
     key = rnd.choice([*book.machines, "findes_ikke"])
     program = rnd.choice(["", "Bomuld 40"])
-    what = rnd.randint(0, 13)
+    what = rnd.randint(0, 17)
     if what == 0:
         book.save_machine(_machine(rnd))
     elif what == 1:
@@ -71,6 +77,21 @@ def _step(rnd: random.Random, book: Book, prices: Prices, now: datetime) -> None
         book.due(now)
         book.calm(key, now)
         book.favourite(key, program)
+    elif what == 14:
+        book.charging(key, rnd.random() < 0.5, prices, now, UTC)
+        book.charged(key, timedelta(minutes=5))
+    elif what == 15:
+        book.levels = {k: rnd.uniform(0, 100) for k in book.machines if rnd.random() < 0.7}
+        for one in book.machines:
+            book.charge(one, prices, now, UTC)
+    elif what == 16:
+        day = now.date() + timedelta(days=rnd.randint(-1, 8))
+        tour = {
+            "day": day.isoformat(),
+            "at": rnd.choice(["", "07:15"]),
+            "target": rnd.choice(["", 95]),
+        }
+        book.set_tour(key, tour, now, UTC)
     else:
         total, value = rnd.random() < 0.5, rnd.choice([None, 0, 5, 900.5, 2100, 1e9])
         for one in book.machines:

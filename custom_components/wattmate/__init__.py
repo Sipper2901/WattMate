@@ -178,6 +178,19 @@ async def _stop(mate: WattMate, data: dict[str, Any]) -> None:
     await mate.halt(data["id"])
 
 
+async def _costs(mate: WattMate, data: dict[str, Any]) -> Any:
+    amounts = data.get("amounts")
+    return await mate.costs(amounts if isinstance(amounts, dict) else {})
+
+
+async def _tour(mate: WattMate, data: dict[str, Any]) -> None:
+    await mate.tour(data["id"], data)
+
+
+async def _rush(mate: WattMate, data: dict[str, Any]) -> None:
+    await mate.rush(data["id"], bool(data["on"]))
+
+
 async def _silent(mate: WattMate, data: dict[str, Any]) -> None:
     await mate.silent(data["id"], bool(data["on"]))
 
@@ -264,6 +277,9 @@ ACTIONS: dict[str, Action] = {
     "programs": _programs,
     "usage": _usage,
     "live": _live,
+    "costs": _costs,
+    "tour": _tour,
+    "rush": _rush,
     "stop": _stop,
     "silent": _silent,
     "started": _started,
@@ -465,6 +481,35 @@ def _register_services(hass: HomeAssistant) -> None:
             ) from err
         await mate().changed()
 
+    async def set_departure(call: ServiceCall) -> None:
+        """Bilen skal køre på et andet tidspunkt end i ugeplanen, fx fra en kalender."""
+        found = mate()
+        key, at = _find(found.book, call.data["machine"]), call.data.get("at")
+        row: dict[str, Any] = {"target": call.data.get("target")}
+        if at is not None:
+            local = at.astimezone(found.zone) if at.tzinfo else at
+            row.update(day=local.date().isoformat(), at=f"{local:%H:%M}")
+        elif "day" in call.data:  # bliver hjemme den dag
+            row["day"] = call.data["day"].isoformat()
+        try:
+            await found.tour(key, row)
+        except BookError as err:
+            known = "time" if str(err) == "time" else "car"
+            raise ServiceValidationError(translation_domain=DOMAIN, translation_key=known) from err
+
+    hass.services.async_register(
+        DOMAIN,
+        "set_departure",
+        set_departure,
+        vol.Schema(
+            {
+                vol.Required("machine"): cv.string,
+                vol.Exclusive("at", "when"): cv.datetime,
+                vol.Exclusive("day", "when"): cv.date,
+                vol.Optional("target"): vol.All(vol.Coerce(float), vol.Range(10, 100)),
+            }
+        ),
+    )
     hass.services.async_register(
         DOMAIN,
         "get_best_time",

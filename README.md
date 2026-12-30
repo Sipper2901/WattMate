@@ -22,6 +22,8 @@
 - 📟 **Du vælger selv, hvad der har en måler.** Så ser WattMate, når maskinen kører, og lærer dens rigtige forbrug.
 - ☀️ **Din egen sol først.** Har du solceller i Home Assistants energi-overblik, regnes solstrømmen med, så maskinerne kører, når den er der.
 - 🚗 **Elbilen.** Vælg føleren med bilens batteri, så lades der kun det, der mangler, på de billigste timer. Styrer Home Assistant laderen, stopper den ved dit mål.
+- 🗓️ **Ladeplan til elbilen.** Skriv, hvornår bilen skal køre hver ugedag, så tænder og slukker WattMate selv laderen i de billigste timer inden da. Du ser planen, prisen og hvor fuld bilen når at blive. Skal du et andet sted hen i morgen, så tryk **Næste tur**, og har du travlt, så tryk **Lad nu**. Du får besked, hvis bilen ikke kan nå målet, eller hvis den ikke er sat til om aftenen.
+- 💰 **Hvad koster det?** Se prisen lige nu på et bad, en vask, en time med ovnen og meget mere, med strøm, vand og varmt vand, og hvornår det er billigst det næste døgn. Tilføj selv spabadet eller havepumpen.
 - 🔌 **Ikke alt på én gang.** Sæt en grænse i kW, så venter de store maskiner på hinanden.
 - 🎙️ **Spørg Assist:** *Hvornår skal jeg vaske?*, *Hvad koster strømmen?* eller *Start opvaskemaskinen, når strømmen er billigst*.
 - ✏️ **Uden måler bruges et skøn**, som du kan rette. Tryk *Startet nu*, når du starter maskinen.
@@ -63,6 +65,8 @@ Tryk på ✨ øverst. Menuen er den samme i alle syv apps og viser kun det, dine
 - 📅 **Ugens overblik.** Affald, aftaler, opgaver, aftensmad, fødselsdage og garanti de næste syv dage. Vælg en telefon, så kommer det også som én besked om ugen.
 - ↩️ **Fortryd.** Når du sletter noget, er der en knap til at lægge det tilbage lige bagefter.
 - 🚀 **Kom i gang.** Se, hvad appen selv har fundet i dit Home Assistant, og sæt det op med ét tryk.
+- 🌙 **Godnat.** Det sidste, før I går i seng: hvad der er åbent eller tændt, hvad der sker i morgen, og hvad der skal op af fryseren.
+- 🩺 **Sundhedstjek.** Ét tryk viser, om alle apps har det godt, og hvad du kan gøre, hvis noget driller. Kan en app ikke gemme eller hente data i et døgn, får du besked på den telefon, du vælger.
 - 💾 **Backup af alle apps.** Ét tryk giver én fil med det hele fra alle dine Mate-apps, også fotos, kvitteringer og 3D-modeller. Når du henter den ind igen, ser du først, hvad der er i den, og vælger, hvilke apps den skal bruges til. Adgangskoder og nøgler er ikke med. Gem filen et sted, hvor kun du kan komme til den.
 - 🗓️ **Backup af sig selv.** Slå det til, så bliver der gemt en backup hver uge i mappen `mates_backup` ved siden af din opsætning, og de fire nyeste bliver gemt. Tryk *Prøv*, så ser du, om den kan bruges, uden at noget bliver ændret. Tag en kopi ned på din computer en gang imellem, for mappen ligger på den samme disk.
 
@@ -109,6 +113,7 @@ Har din sensor kun den rå pris, så skriv moms, tillæg og nettarif under *Moms
 
 | Handling | Hvad den gør |
 |---|---|
+| `wattmate.set_departure` | Fortæller, at elbilen (`machine`) næste gang skal køre `at` og evt. lades til `target` procent, eller at den bliver hjemme en `day`. Uden dem gælder ugeplanen igen |
 | `wattmate.get_best_time` | Svarer med den billigste start for en `machine`, eller for et antal `hours` og `kwh`, evt. færdig senest `ready` |
 | `wattmate.plan` | Planlægger en `machine` til den billigste tid. Med `start_it` bliver den tændt |
 | `wattmate.start` | Starter en `machine` nu, evt. med et `program` |

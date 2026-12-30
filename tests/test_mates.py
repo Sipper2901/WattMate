@@ -85,6 +85,8 @@ async def test_dagens_overblik_og_billigste_tid(hass, entry) -> None:  # noqa: F
     assert await mates.call(hass, "wattmate", "best", {"hours": 90}) is None
     mate.book.plan(key, mate.now + timedelta(hours=2), False, mate.now)
     assert any("when" in r for r in mate.for_today())
+    assert [set(r) for r in mate.for_night()] == [{"icon", "text", "note"}]
+    assert mate.for_night()[0]["note"][2] == ":"
     counts = {(r["id"], r["unit"]): r["value"] for r in mates.ask(hass, "counts")["wattmate"]}
     assert counts == {(key, "runs"): 0, (key, "hours"): 0}
 

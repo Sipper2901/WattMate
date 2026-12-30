@@ -31,8 +31,8 @@ CODES = {
 ROWS = {
     "bins", "cards", "cars", "cases", "cl", "codes", "contracts", "crafts", "drinks", "fed",
     "had", "jobs", "known", "lessons", "lists", "loose", "machines", "mails", "notes", "orders",
-    "packed", "paints", "parcels", "parts", "past", "pets", "placed", "printers", "ratings",
-    "replies", "spools", "tasks", "things",
+    "packed", "paints", "parcels", "parts", "past", "pets", "placed", "poured", "printers",
+    "ratings", "replies", "rides", "spools", "swaps", "tasks", "things",
 }  # fmt: skip
 # Kun om det er udfyldt, for selv tallene kan sige noget om, hvem man er
 HIDE = {

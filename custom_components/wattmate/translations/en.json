@@ -81,6 +81,9 @@
     },
     "far": {
       "message": "The machine can wait 24 hours at most"
+    },
+    "car": {
+      "message": "This only works for an electric car"
     }
   },
   "services": {
@@ -145,6 +148,28 @@
           "description": "As named in Home Connect, e.g. dishcare_dishwasher_program_eco_50. Empty is the one usually used."
         }
       }
+    },
+    "set_departure": {
+      "name": "Set next trip",
+      "description": "Tells when the electric car leaves when it differs from the weekly plan. Can be used from a calendar. Without a time and a day, the weekly plan applies again.",
+      "fields": {
+        "machine": {
+          "name": "Machine",
+          "description": "The car's name in WattMate."
+        },
+        "at": {
+          "name": "Leaves at",
+          "description": "The car is ready by then."
+        },
+        "day": {
+          "name": "Stays home",
+          "description": "The day the car isn't leaving."
+        },
+        "target": {
+          "name": "Charge to (%)",
+          "description": "For this trip only. Empty is the car's own target."
+        }
+      }
     }
   },
   "issues": {
@@ -167,6 +192,10 @@
     "green": {
       "title": "WattMate can't fetch the CO₂ forecast",
       "description": "Energinet hasn't answered for a day, so the greenest time can't be found. Until it does, WattMate picks the cheapest time. It usually fixes itself."
+    },
+    "disk": {
+      "title": "WattMate can't save",
+      "description": "The disk is full or can't be written to. What you change in the Mate apps now may be lost. Check storage in Settings → System → Storage."
     }
   }
 }

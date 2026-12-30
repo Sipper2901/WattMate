@@ -81,6 +81,9 @@
     },
     "far": {
       "message": "Maskinen kan højst vente et døgn"
+    },
+    "car": {
+      "message": "Det gælder kun for en elbil"
     }
   },
   "services": {
@@ -145,6 +148,28 @@
           "description": "Som det hedder i Home Connect, fx dishcare_dishwasher_program_eco_50. Tom er det, der plejer at blive brugt."
         }
       }
+    },
+    "set_departure": {
+      "name": "Sæt næste tur",
+      "description": "Fortæller, hvornår elbilen skal køre, når det er anderledes end ugeplanen. Kan bruges fra en kalender. Uden tidspunkt og dag gælder ugeplanen igen.",
+      "fields": {
+        "machine": {
+          "name": "Maskine",
+          "description": "Bilens navn i WattMate."
+        },
+        "at": {
+          "name": "Skal køre",
+          "description": "Så er bilen klar til da."
+        },
+        "day": {
+          "name": "Bliver hjemme",
+          "description": "Den dag, bilen ikke skal køre."
+        },
+        "target": {
+          "name": "Lad til (%)",
+          "description": "Kun til denne tur. Tom er bilens eget mål."
+        }
+      }
     }
   },
   "issues": {
@@ -167,6 +192,10 @@
     "green": {
       "title": "WattMate kan ikke hente CO₂-prognosen",
       "description": "Energinet har ikke svaret i et døgn, så den grønneste tid kan ikke findes. Så længe vælger WattMate den billigste tid. Det går som regel over af sig selv."
+    },
+    "disk": {
+      "title": "WattMate kan ikke gemme",
+      "description": "Disken er fuld, eller der kan ikke skrives på den. Det, du ændrer i Mate-apps'ene nu, kan gå tabt. Se efter lageret under Indstillinger → System → Lager."
     }
   }
 }

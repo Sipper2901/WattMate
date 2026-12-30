@@ -2,7 +2,9 @@
   "states": {
     "sensor.pris": {"state": "2.5", "attributes": {"unit_of_measurement": "DKK/kWh", "raw_today": "$hours", "friendly_name": "Elpris"}},
     "sensor.vask": {"state": "$[0|500|2000]", "attributes": {"unit_of_measurement": "W", "device_class": "power"}},
-    "switch.vask": {"state": "off"}
+    "switch.vask": {"state": "off"},
+    "input_boolean.lader": {"state": "off"},
+    "sensor.bil": {"state": "$[20|55|90]", "attributes": {"unit_of_measurement": "%", "device_class": "battery"}}
   },
   "first": [
     {"action": "settings", "data": {"settings": {"price": "sensor.pris"}}}
@@ -11,6 +13,11 @@
     {"action": "machine", "data": {"machine": {"name": "$[Vask|Opvask|Tørre]", "kind": "$[washer|dishwasher|dryer]", "meter": "sensor.vask"}}},
     {"action": "machine", "data": {"machine": {"name": "Med kontakt", "kind": "dryer", "starter": "switch.vask"}}},
     {"action": "machine", "data": {"machine": {"id": "$machines", "name": "Rettet", "kind": "washer", "meter": "sensor.vask", "tell": true}}},
+    {"action": "machine", "data": {"machine": {"name": "Bil", "kind": "car", "battery": "sensor.bil", "size": 60, "power": 11, "target": 80, "starter": "input_boolean.lader", "smart": true, "split": "$[true|false]", "days": ["07:00", "07:00", "", "07:00", "15:30", "", "10:00"]}}},
+    {"action": "tour", "data": {"id": "$machines", "day": ""}},
+    {"action": "rush", "data": {"id": "$machines", "on": true}},
+    {"action": "costs", "data": {"amounts": {"oven": 60, "shower": "$n"}}},
+    {"action": "settings", "data": {"settings": {"things": [{"name": "Spa", "watts": 2000, "minutes": 60, "litres": "", "hot": false}], "hot": "$[power|pump|heat]", "hot_price": "0,8"}}},
     {"action": "remove_machine", "data": {"id": "$machines"}},
     {"action": "plan", "data": {"id": "$machines", "start": "$soon"}},
     {"action": "plan", "data": {"id": "$machines", "at": "$[06:30|23:15]", "program": "Hurtig"}},
@@ -29,6 +36,7 @@
     {"action": "settings", "data": {"settings": {"price": "sensor.pris", "vat": 25, "solar": "$n", "extra": 0.5, "voice": true}}},
     {"service": "get_best_time", "data": {"machine": "$machines"}, "answer": true},
     {"service": "get_best_time", "data": {"hours": 3, "kwh": 2}, "answer": true},
+    {"service": "set_departure", "data": {"machine": "$machines", "target": 90}},
     {"service": "plan", "data": {"machine": "$machines"}}
   ]
 }
