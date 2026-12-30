@@ -90,7 +90,7 @@ SETTINGS: dict[str, Any] = {
     "meters": [],  # enheder på siden med forbrug: {"id", "name", "show"}
     "periods_house": list(PERIODS), "periods_each": ["day", "week", "month"],
     "flows": [],  # vand og varme: {"id", "kind", "name", "show", "price", "fee", "night",
-    # "watch", "drain", "source"}
+    # "watch", "drain", "source", "budget"}
     "green": "",  # hvad der er den bedste tid: "" = billigst, "mix" = begge dele, "green" = CO₂
     "free": True, "free_to": None,  # sig til, når prisen er under så meget. None = appens grænse
     "battery": None,  # husbatteriet: {"size", "power", "loss", "keep", "wear", "sensor"}
@@ -223,11 +223,13 @@ def _source(raw: Any, price: float | None) -> dict[str, Any] | None:
 def _flow(raw: Mapping[str, Any]) -> dict[str, Any]:
     """En måler af vand eller varme. price er pr. m³ eller kWh, og fee er det faste beløb pr. år.
     drain er spildevand pr. m³ oven i prisen, og source er adressen, prisen er slået op på.
+    budget = så meget må den koste om måneden, før der bliver sagt til.
     night = sig til om løbende vand, og watch = sig til om et usædvanligt stort forbrug."""
     if raw["kind"] not in FLOWS:
         raise BookError("invalid")
     row = {**_meter(raw), "kind": raw["kind"], "price": _number(raw.get("price"), 0, 10_000)}
     row |= {"fee": _number(raw.get("fee"), 0, 100_000), "watch": raw.get("watch") is not False}
+    row["budget"] = _number(raw.get("budget"), 0, 100_000) or 0.0
     water = raw["kind"] == "water"
     row["drain"] = _number(raw.get("drain"), 0, 10_000) if water else None
     row["source"] = _source(raw.get("source"), row["price"]) if water else None
@@ -331,6 +333,8 @@ class Book:
         self.big = str(data.get("big") or "")  # dagen, der sidst er sagt til om et stort forbrug
         # Regningen, der sidst er sagt til om: måneden, og om det var et skøn ("2026-12 about")
         self.over = str(data.get("over") or "")
+        # Det samme for vand og varme: {måleren: "2026-12 about"}
+        self.overs: dict[str, str] = data.get("overs") or {}
         self.levels: dict[str, float] = {}  # bilens batteri lige nu i procent. Gemmes ikke
         for key, machine in self.machines.items():
             for name, empty in (
@@ -374,6 +378,7 @@ class Book:
             "free": self.free,
             "big": self.big,
             "over": self.over,
+            "overs": self.overs,
         }
 
     # --- backup ----------------------------------------------------------------------------
@@ -850,11 +855,15 @@ class Book:
         """Det er i orden. Fra nu af er det nye forbrug det normale."""
         self.machine(key).update(odd=None, calm=_iso(now))
 
-    def too_much(self, bill: Mapping[str, Any] | None) -> tuple[str, float] | None:
+    def too_much(self, bill: Mapping[str, Any] | None, flow: str = "") -> tuple[str, float] | None:
         """("over" eller "about", beløbet), når regningen er for høj. Kun nyt bliver sagt.
+        flow er måleren af vand eller varme. Uden den er det strømmen.
 
         Et skøn siges én gang om måneden, og én gang til, når pengene er brugt."""
-        budget = self.settings["budget"]
+        budget, said = self.settings["budget"], self.over
+        if flow:
+            rows = (f.get("budget") for f in self.settings["flows"] if f["id"] == flow)
+            budget, said = next(rows, 0), self.overs.get(flow, "")
         if not budget or not bill:
             return None
         spent = (bill["now"]["cost"] or 0) + bill["fees"]
@@ -862,9 +871,12 @@ class Book:
         if spent <= budget:
             kind, cost = "about", (bill["about"] or {"sum": 0})["sum"]
         told = [f"{bill['month']} over", f"{bill['month']} {kind}"]
-        if cost <= budget or self.over in told:
+        if cost <= budget or said in told:
             return None
-        self.over = told[1]
+        if flow:
+            self.overs[flow] = told[1]
+        else:
+            self.over = told[1]
         return kind, cost
 
     def leak(self, key: str, litres: float, today: date) -> bool:
@@ -1034,6 +1046,10 @@ class Book:
             if not isinstance(raw["flows"], list) or len(raw["flows"]) > 30:
                 raise BookError("invalid")
             new["flows"] = list({f["id"]: f for f in map(_flow, raw["flows"])}.values())
+            limits = {f["id"]: f["budget"] for f in new["flows"]}
+            for row in self.settings["flows"]:
+                if limits.get(row["id"]) != row.get("budget"):
+                    self.overs.pop(row["id"], None)
             watched = {f["id"] for f in new["flows"] if f["night"]}
             for row in (*self.settings["flows"], *new["flows"]):
                 if row["id"] not in watched:

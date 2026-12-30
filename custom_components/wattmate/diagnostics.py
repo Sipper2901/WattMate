@@ -24,18 +24,19 @@ FIELD = re.compile(r"^[a-z][a-z0-9_]{0,19}\Z")
 CODE = re.compile(r"^[A-Za-z_]{1,24}\Z")
 # Felter, der kun kan være et af appens egne ord
 CODES = {
-    "every", "kind", "language", "material", "outcome", "season", "state", "status", "unit", "why",
+    "every", "kind", "language", "material", "outcome", "reason", "season", "state", "status",
+    "unit", "why",
 }  # fmt: skip
 # Her er nøglen et id eller noget, man selv har skrevet
 ROWS = {
-    "bins", "cl", "codes", "drinks", "had", "jobs", "known", "loose", "machines", "mails", "notes",
-    "parcels",
-    "placed", "printers", "ratings", "replies", "spools", "tasks", "things",
+    "bins", "cl", "codes", "crafts", "drinks", "had", "jobs", "known", "lessons", "loose",
+    "machines", "mails", "notes", "packed", "parcels", "placed", "printers", "ratings",
+    "replies", "spools", "tasks", "things",
 }  # fmt: skip
 # Kun om det er udfyldt, for selv tallene kan sige noget om, hvem man er
 HIDE = {
-    "address", "addresses", "code", "kids", "latitude", "longitude", "number", "people", "place",
-    "plans", "serial", "tag", "token",
+    "address", "addresses", "code", "kids", "latitude", "longitude", "number", "people",
+    "phone", "place", "plans", "serial", "tag", "token",
 }  # fmt: skip
 DOMAINS = {
     "ai_task", "binary_sensor", "button", "calendar", "camera", "climate", "device_tracker",

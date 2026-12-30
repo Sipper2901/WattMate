@@ -31,6 +31,17 @@ MONTHS = """([months, bill]) => {
 }"""
 
 
+FLOW = """([months, bill]) => {
+  const seek = (root) => root.querySelector("wattmate-panel") || [...root.querySelectorAll("*")]
+    .map((x) => x.shadowRoot && seek(x.shadowRoot)).find(Boolean);
+  const app = seek(document), one = app.usage.flows[0];
+  const periods = Object.fromEntries(app.usage.periods.each.map((key) => [key,
+    { kwh: 0.4, cost: 30, missing: 0, full: true }]));
+  app.usage.flows = [{ ...one, from: "2025-01-01T00:00:00Z", periods, months, bill }];
+  app.draw();
+}"""
+
+
 async def run(page: Any, house: Any, base: str) -> None:
     async def shot(name: str) -> None:
         if folder := os.environ.get("SHOTS"):
@@ -77,6 +88,25 @@ async def run(page: Any, house: Any, base: str) -> None:
     row = await saved()
     assert (row["price"], row["fee"], row["drain"]) == (20.63, 600, 45.5), row
     assert row["source"]["id"] == IDENT, row
+
+    # Vandet måned for måned, og grænsen. Også her er tallene givet
+    await page.locator("[data-act=flows]").click()
+    await page.locator("[name=f_budget_0]").fill("250")
+    await page.locator("dialog[open] button.go").click()
+    await page.locator("dialog[open]").wait_for(state="hidden")
+    await page.locator("[data-act=flows]").wait_for()
+    assert (await saved())["budget"] == 250
+    water = [{"month": f"2025-{m:02}", "kwh": 6 + m / 5, "cost": 200 + 8 * m} for m in range(1, 13)]
+    bill = {"month": "2026-01", "fees": 50, "now": {"kwh": 3, "cost": 198, "missing": 0},
+            "about": {"kwh": 8.1, "cost": 270, "sum": 320}, "last": None}  # fmt: skip
+    await page.evaluate(FLOW, [water, bill])
+    button = page.locator("[data-act=flow-months]")
+    await button.click()
+    await page.locator(".eat .months > div").last.wait_for()
+    assert await page.locator(".eat .months > div").count() == 13
+    await page.get_by_text("Over jeres grænse på 250").wait_for()
+    await button.scroll_into_view_if_needed()
+    await shot("vandmaaneder")
 
     # En adresse, man skriver, hvor der er to priser at vælge imellem
     await page.locator("[data-act=flows]").click()
