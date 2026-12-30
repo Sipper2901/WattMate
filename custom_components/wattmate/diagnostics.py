@@ -29,8 +29,8 @@ CODES = {
 }  # fmt: skip
 # Her er nøglen et id eller noget, man selv har skrevet
 ROWS = {
-    "bins", "cases", "cl", "codes", "crafts", "drinks", "had", "jobs", "known", "lessons", "lists", "loose",
-    "machines", "mails", "notes", "packed", "parcels", "placed", "printers", "ratings",
+    "bins", "cases", "cl", "codes", "crafts", "drinks", "had", "jobs", "known", "lessons", "lists",
+    "loose", "machines", "mails", "notes", "packed", "parcels", "placed", "printers", "ratings",
     "replies", "spools", "tasks", "things",
 }  # fmt: skip
 # Kun om det er udfyldt, for selv tallene kan sige noget om, hvem man er
