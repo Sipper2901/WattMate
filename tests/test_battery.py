@@ -17,8 +17,17 @@ from test_integration import ask, entry, prices  # noqa: F401
 
 from custom_components.wattmate.battery import doing, plan
 from custom_components.wattmate.book import Book, BookError
+from custom_components.wattmate.left import left_on
 from custom_components.wattmate.prices import QUARTER, Prices
-from custom_components.wattmate.usage import HOUR, always, grown, hidden, usual_day
+from custom_components.wattmate.usage import (
+    HOUR,
+    against_last_year,
+    always,
+    grown,
+    hidden,
+    night,
+    usual_day,
+)
 
 NOW = datetime(2026, 12, 28, 12, tzinfo=UTC)
 SETUP = {"size": 10.0, "power": 5.0, "loss": 10.0, "keep": 0.0, "wear": 0.0}
@@ -135,6 +144,81 @@ def test_mere_hele_doegnet() -> None:
     assert book.more_always({}, day) == [] and book.more_always(found, day) == []
     assert book.more_always({"": ("", 200, 60)}, day) == [""]  # endnu mere
     assert book.more_always(found, day + timedelta(days=40)) == ["", "sensor.tv"]
+
+
+def test_sidste_nat() -> None:
+    now = NOW.replace(hour=9)
+    end = now.replace(hour=6, minute=0, second=0, microsecond=0).timestamp()
+    house = {end + HOUR * i: 0.5 if i in range(-7, 0) else 3.0 for i in range(-40, 3)}
+    tv = {h: 0.1 for h in house}
+    price = dict.fromkeys(house, 2.0)
+    found = night(house, [("TV", tv), ("Slukket", {})], price, now)
+    assert found["house"] == {"name": "", "kwh": 3.5, "cost": 7.0}
+    assert [r["kwh"] for r in found["rows"]] == [0.7]
+    assert found["rest"] == {"name": "", "kwh": 2.8, "cost": 5.6}
+    assert found["day"] == f"{now:%Y-%m-%d}"
+    early = night(house, [], {}, now.replace(hour=5))  # natten er ikke slut endnu
+    assert early["day"] < found["day"] and early["house"]["cost"] is None and not early["rest"]
+    assert night({}, [], {}, now) is None
+
+
+def test_aaret_mod_aaret_foer() -> None:
+    now = NOW.replace(year=2028, month=3, day=10)
+    first = now.date() - timedelta(days=720)
+    days = {first + timedelta(days=i): 10.0 if i < 355 else 8.0 for i in range(720)}
+    price = {now.timestamp() - HOUR: 2.0}
+    found = against_last_year(days, price, now)
+    assert found["days"] in (353, 354, 355) and found["cost"] < 0
+    assert sum(m["now"] for m in found["months"]) == pytest.approx(found["now"])
+    assert found["now"] < found["before"] and len(found["months"]) in (12, 13)
+    months = [m["month"] for m in found["months"]]
+    assert months == sorted(months) and "2028-02" in months  # også med en skuddag
+    assert against_last_year(days, {}, now)["cost"] is None
+    few = {d: k for d, k in days.items() if d > now.date() - timedelta(days=380)}
+    assert against_last_year(few, price, now) is None and against_last_year({}, price, now) is None
+
+
+def test_glemt_taendt() -> None:
+    end = NOW.timestamp() // HOUR * HOUR
+    # Et strygejern, der er tændt en time hver tredje dag, og nu i fem timer
+    iron = {end - HOUR * i: 1.0 if i % 72 == 30 or i <= 5 else 0.0 for i in range(1, 24 * 40)}
+    assert left_on(iron, NOW) == {"start": end - 5 * HOUR, "ran": 5, "usual": 1, "watts": 1000}
+    # Et tv, der kører fem timer hver aften, er ikke glemt efter fem timer, men efter otte
+    tv = {end - HOUR * i: 0.1 if i % 24 in range(1, 6) else 0.0 for i in range(1, 24 * 40)}
+    assert left_on(tv, NOW) is None
+    assert left_on({h: 0.1 if h >= end - 9 * HOUR else k for h, k in tv.items()}, NOW)["usual"] == 5
+    # Et køleskab er altid tændt, og en ny måler kender vi ikke endnu
+    fridge = {end - HOUR * i: 0.06 if i % 2 else 0.02 for i in range(1, 24 * 40)}
+    assert left_on(fridge, NOW) is None
+    assert left_on({h: k for h, k in iron.items() if h > end - 10 * 24 * HOUR}, NOW) is None
+    assert left_on({}, NOW) is None
+    assert left_on({h: k for h, k in iron.items() if h != end - HOUR}, NOW) is None
+
+
+async def test_besked_om_glemt_taendt(hass, entry, freezer) -> None:  # noqa: F811
+    mate, sent = entry.runtime_data, async_mock_service(hass, "notify", "mobile_app_a")
+    hass.config.language = "da"
+    mate.book.set_settings({"phones": ["mobile_app_a"]})
+    row = {"name": "Strygejern", "start": 1000.0, "ran": 5, "usual": 1, "watts": 1000}
+    where = "custom_components.wattmate.coordinator.forgotten"
+
+    async def look(found) -> int:
+        with patch(where, return_value=found):
+            await mate._left(mate.now)
+        await hass.async_block_till_done()
+        return len(sent)
+
+    assert await look({"sensor.a": row}) == 1
+    assert sent[0].data["title"] == "Er Strygejern glemt tændt?"
+    assert sent[0].data["message"].endswith("Den plejer højst at køre en time ad gangen.")
+    assert await look({"sensor.a": {**row, "ran": 6}}) == 1  # den samme gang
+    assert Book(json.loads(json.dumps(mate.book.dump()))).left == {"sensor.a": 1000.0}
+    assert await look({}) == 1 and not mate.book.left
+    assert await look({"sensor.a": {**row, "start": 9000.0, "usual": 0}}) == 2
+    with patch(where, side_effect=OSError):
+        await mate._left(mate.now)
+    mate.book.set_settings({"left": False})
+    assert await look({"sensor.b": row}) == 2
 
 
 async def test_besked_om_mere_hele_doegnet(hass, entry, freezer) -> None:  # noqa: F811

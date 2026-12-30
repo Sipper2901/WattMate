@@ -40,6 +40,7 @@ def _settings(rnd: random.Random) -> dict:
         "colors": rnd.choice([[], ["#ABCDEF", "#000000", "#ffffff"]]), "flows": [flow],
         "meters": [{"id": "sensor.a", "name": "A"}, {"id": "sensor.a", "name": "B"}],
         "periods_each": ["year", "day", "nej"], "green": rnd.choice(["", "mix", "green"]),
+        "left": rnd.random() < 0.5,
         "grow": rnd.random() < 0.5, "house": rnd.choice(["", "-", "sensor.hus"]),
     }  # fmt: skip
     return {k: everything[k] for k in rnd.sample(list(everything), 5)}

@@ -38,6 +38,7 @@ from .const import (
     STORAGE_KEY,
     STORAGE_VERSION,
 )
+from .left import forgotten
 from .prices import QUARTER, Prices, floor, read
 from .sheet import LIKELY, MAKERS, clean, fetch
 from .speak import Speak
@@ -157,6 +158,20 @@ SAY = {
         "{name}: {used} yesterday. It is usually {usual} a day.",
     ),
     "litres": ("{n} liter", "{n} litres"),
+    "left": ("Er {name} glemt tændt?", "Was {name} left on?"),
+    "left_text": (
+        "Den har kørt i {ran} timer i træk og bruger ca. {watts} W. {usual}",
+        "It has been running for {ran} hours in a row and uses about {watts} W. {usual}",
+    ),
+    "left_usual": (
+        "Den plejer højst at køre {n} timer ad gangen.",
+        "It usually runs for {n} hours at most.",
+    ),
+    "left_one": (
+        "Den plejer højst at køre en time ad gangen.",
+        "It usually runs for an hour at most.",
+    ),
+    "left_never": ("Den plejer at være slukket.", "It is usually off."),
     "grow": ("Noget bruger mere strøm hele døgnet", "Something uses more power around the clock"),
     "grow_row": (
         "{name}: {watts} W mod {before} W for fire uger siden.",
@@ -1335,6 +1350,27 @@ class WattMate:
         if before != json.dumps(self.book.leaks):
             await self.changed()
 
+    async def _left(self, local: datetime) -> None:
+        """Har noget kørt meget længere, end det plejer? Hver gang siges én gang."""
+        if not self.book.settings["left"]:
+            return
+        try:
+            found = await forgotten(self.usage, self.book.settings, local)
+        except Exception:  # statistikken må ikke kunne vælte os
+            _LOGGER.warning("Det, der er glemt tændt, kunne ikke læses", exc_info=True)
+            return
+        told = self.book.left
+        self.book.left = {k: row["start"] for k, row in found.items()}
+        if told != self.book.left:
+            await self.changed()
+        for key, row in found.items():
+            if told.get(key) == row["start"]:
+                continue
+            n = row["usual"]
+            usual = self.say("left_usual" if n > 1 else "left_one" if n else "left_never", n=n)
+            text = self.say("left_text", ran=row["ran"], watts=row["watts"], usual=usual)
+            await self._push(self.say("left", name=row["name"]), text, f"wattmate-left-{key}")
+
     async def _grown(self, local: datetime) -> None:
         """Bliver der brugt mere hele døgnet end for fire uger siden?"""
         if not self.book.settings["grow"]:
@@ -1730,6 +1766,8 @@ class WattMate:
         await self._water(local)
         await self._bill(local)
         await self._battery(local)
+        if local.minute == 13:  # Home Assistant har gjort den sidste time op
+            await self._left(local)
         if local.minute % 15 == 1:  # lige efter nye priser
             await self._free(local)
         await self._follow_water()

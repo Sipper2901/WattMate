@@ -13,6 +13,9 @@
 - 🇩🇰 **Finds your price in Denmark.** Choose your deal and get the price with grid tariff, taxes and VAT.
 - ⚡ **The cheapest time for each machine.** Such as washing machine, dishwasher, electric car and 3D printer.
 - 🎉 **Almost free power.** Get told when power costs next to nothing with everything included, or when the price is below zero. You can change the limit.
+- 🌙 **Last night.** Under *Usage* you see what the night was spent on from 23:00 to 06:00, device by device.
+- 🔥 **Left on?** If something runs much longer than usual, you are told. WattMate learns by itself what is normal for each device.
+- 📆 **This year against last year.** See month by month whether you use more or less than last year, and what the difference is in money.
 - 👻 **Always-on power.** Under *Usage* you see what draws power around the clock and what it costs a year. If something starts using clearly more than four weeks ago, you are told.
 - 🔋 **Home battery.** Enter the size of the battery under the cogwheel, and WattMate shows when it pays to charge it and when to use it. It doesn't control the battery itself, but fires the event `wattmate_battery` with `do` (`charge`, `use` or `rest`) for an automation to use.
 - 🌿 **Or the greenest time.** Choose under the cogwheel whether the best time is the cheapest, the one with the least CO₂, or a bit of both. The figures are Energinet's forecast for the rest of today and tomorrow, and they are only fetched once you have chosen it. Denmark only.
@@ -57,7 +60,7 @@ Tap ✨ at the top. The menu is the same in all seven apps and only shows what y
 - 💰 **Saved.** What the apps have saved you this month and this year. Estimates are marked.
 - 🔔 **Notifications.** Quiet at night, wait until I'm home, and several messages gathered into one. Smoke, water, timers and other urgent things always get through.
 - 🔎 **Search everything.** Type *drill*, for example, and it looks through all your Mate apps at once.
-- 📅 **The week ahead.** Bins, tasks, dinners, birthdays and warranties for the next seven days. Choose a phone to get it as one weekly message too.
+- 📅 **The week ahead.** Bins, appointments, tasks, dinners, birthdays and warranties for the next seven days. Choose a phone to get it as one weekly message too.
 - ↩️ **Undo.** When you delete something, a button right afterwards puts it back.
 - 🚀 **Get started.** See what the app has found in your Home Assistant and set it up with one tap.
 - 💾 **Backup of all apps.** One tap gives you one file with everything from all your Mate apps, including photos, receipts and 3D models. When you import it again, you first see what is in it and choose which apps to use it for. Passwords and keys are not included. Keep the file where only you can get to it.

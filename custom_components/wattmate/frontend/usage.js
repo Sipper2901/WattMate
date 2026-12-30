@@ -8,7 +8,7 @@ export const USAGE_CSS = `
 .used .stat b { font-size: 1.35rem; } .used .stat span, .used .stat small { display: block; }
 .eat { padding: 14px; margin-bottom: 8px; border-radius: 16px; border: 1px solid var(--line); background: var(--card); overflow-wrap: anywhere; }
 .eat table { width: 100%; margin-top: 6px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-.eat td { padding: 6px 0; border-top: 1px solid var(--line); text-align: right; } .eat td:first-child { text-align: left; }
+.eat th { text-align: right; } .eat td { padding: 6px 0; border-top: 1px solid var(--line); text-align: right; } .eat td:first-child { text-align: left; }
 .months > div { display: grid; grid-template-columns: 4.6em 1fr 6.6em; gap: 10px; align-items: center; padding: 5px 0; font-variant-numeric: tabular-nums; }
 .months i { display: block; } .months i b { display: block; height: 14px; border-radius: 0 4px 4px 0; background: var(--wm); }
 .months .about i b { opacity: 0.45; } .months span:last-child { text-align: right; } .months small { display: block; }
@@ -278,14 +278,34 @@ const hiddenView = (app, found) => {
   return `<h2>👻 ${app.t("h_title")}</h2><div class="eat"><table>${line("🏠", app.t("h_house"), found.house)}${found.rows.map((r) => line("🔌", esc(r.name), r)).join("")}${line("❔", app.t("h_rest"), found.rest)}</table><small>${app.t("h_hint")}</small></div>`;
 };
 
+/** Det, den seneste nat blev brugt på. */
+const nightView = (app, found) => {
+  if (!found) return "";
+  const line = (icon, name, r) => (r ? `<tr><td>${icon} ${name}</td><td>${kwh(app, r.kwh)}</td><td><b>${r.cost === null ? "" : app.money(r.cost)}</b></td></tr>` : "");
+  return `<h2>🌙 ${app.t("n_title")}</h2><div class="eat"><table>${line("🏠", app.t("h_house"), found.house)}${found.rows.map((r) => line("🔌", esc(r.name), r)).join("")}${line("❔", app.t("h_rest"), found.rest)}</table><small>${app.t("n_hint")}</small></div>`;
+};
+
+/** Det seneste år mod året før, måned for måned. */
+const yearsView = (app, found) => {
+  if (!found) return "";
+  const more = Math.round(found.now - found.before);
+  const name = (m) => new Date(`${m}-15T12:00:00`).toLocaleDateString(app._hass.language || "en", { month: "short", year: "2-digit" });
+  const said = [app.t(more ? (more > 0 ? "y_more" : "y_less") : "y_same", { kwh: `${app.num(Math.abs(more), 0)} kWh` })];
+  if (more && found.cost !== null) said.push(app.t(found.cost > 0 ? "y_extra" : "y_save", { cost: app.money(Math.abs(found.cost)) }));
+  const sum = (n) => `${app.num(n, 0)} kWh`;
+  return `<h2>📆 ${app.t("y_title")}</h2><div class="eat"><p>${more > 0 ? "📈" : more ? "📉" : "➖"} ${said.join(" ")}</p>
+    <table><tr><th></th><th>${app.t("y_before")}</th><th>${app.t("y_now")}</th></tr>${found.months.map((m) => `<tr><td>${esc(name(m.month))}</td><td>${sum(m.before)}</td><td><b>${sum(m.now)}</b></td></tr>`).join("")}</table>
+    <small>${app.t("y_days", { n: found.days })}</small></div>`;
+};
+
 export const usageView = (app) => {
   const data = app.usage;
   if (!data) return `<div class="empty">${app.t(app.usageFailed ? "e_failed" : "loading")}</div>`;
   const rows = data.meters.filter((m) => m.show);
   const button = (key, icon, act, go = "") => (app.admin ? `<button class="btn ${go}" data-act="${act}">${icon} ${app.t(key)}</button>` : "");
-  return `${bill(app, data.bill)}${monthsView(app, data)}${data.periods.house.length ? `<h2>${app.t("u_house")}</h2>${house(app, data)}` : ""}
+  return `${bill(app, data.bill)}${monthsView(app, data)}${yearsView(app, data.years)}${data.periods.house.length ? `<h2>${app.t("u_house")}</h2>${house(app, data)}` : ""}
     ${data.periods.each.length ? `<h2>${app.t("u_each")}</h2>${rows.map((m) => meter(app, m, data.periods.each)).join("") || `<div class="empty">${app.t("u_none")}</div>`}` : ""}
-    <div class="acts">${button("u_add", "＋", "usage-add", "go")}${button("u_choose", "⚙️", "usage-choose")}</div>${hiddenView(app, data.hidden)}${flowsView(app, data)}`;
+    <div class="acts">${button("u_add", "＋", "usage-add", "go")}${button("u_choose", "⚙️", "usage-choose")}</div>${nightView(app, data.night)}${hiddenView(app, data.hidden)}${flowsView(app, data)}`;
 };
 
 /** Vælg, hvad der bliver vist. Alt bliver talt med, uanset om det er slået til. */

@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from custom_components.wattmate.book import MAX_SHAPE, Book, BookError, flat
+from custom_components.wattmate.book import MAX_SHAPE, Book, BookError, _plain, flat
 from custom_components.wattmate.prices import QUARTER, Prices
 
 DK = ZoneInfo("Europe/Copenhagen")
@@ -316,3 +316,12 @@ def test_noget_der_altid_er_taendt_fylder_ikke_mere_og_mere() -> None:
     going = book.machines[key]["run"]
     assert len(going["shape"]) == MAX_SHAPE
     assert sum(going["shape"]) == pytest.approx(going["kwh"])
+
+
+def test_beløb_med_tusinder() -> None:
+    for written, meant in (
+        ("1.500", "1500"), ("12.500,75", "12500,75"), ("1,250.50", "1250.50"), ("1 5,5", "15,5"),
+        ("1.50", "1.50"), ("0.125", "0.125"), ("1,500", "1500"), ("1500", "1500"), (1.234, 1.234),
+        ("", ""), (None, None), ("x", "x"),
+    ):  # fmt: skip
+        assert _plain(written) == meant, written

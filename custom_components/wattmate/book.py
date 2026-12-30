@@ -97,6 +97,7 @@ SETTINGS: dict[str, Any] = {
     # "watch", "drain", "source", "budget"}
     "green": "",  # hvad der er den bedste tid: "" = billigst, "mix" = begge dele, "green" = CO₂
     "outdoor": "",  # temperaturen ude. "" = find den selv, "-" = ingen
+    "left": True,  # sig til, når noget ser ud til at være glemt tændt
     "grow": True,  # sig til, når der bliver brugt mere hele døgnet
     "free": True, "free_to": None,  # sig til, når prisen er under så meget. None = appens grænse
     "battery": None,  # husbatteriet: {"size", "power", "loss", "keep", "wear", "sensor"}
@@ -131,6 +132,20 @@ def _entity(value: Any, domains: tuple[str, ...]) -> str:
     if entity and entity.split(".")[0] not in domains:
         raise BookError("invalid")
     return entity
+
+
+DOTS = re.compile(r"[1-9]\d{0,2}(?:\.\d{3})+(?:,\d+)?")
+COMMAS = re.compile(r"[1-9]\d{0,2}(?:,\d{3})+(?:\.\d+)?")
+
+
+def _plain(value: Any) -> Any:
+    """Beløb, som folk skriver dem: "1.500", "1.250,50", "1,500" og "1,250.50" med tusinder."""
+    if not isinstance(value, str):
+        return value
+    found = "".join(value.split())
+    if COMMAS.fullmatch(found):
+        return found.replace(",", "")
+    return found.replace(".", "") if DOTS.fullmatch(found) else found
 
 
 def _number(value: Any, low: float, top: float) -> float | None:
@@ -224,7 +239,7 @@ def _source(raw: Any, price: float | None) -> dict[str, Any] | None:
         "name": _text(raw["name"], 120),
         "area": _text(raw.get("area"), 120),
         "price": known,
-        "fee": _number(raw.get("fee"), 0, 100_000) or 0.0,
+        "fee": _number(_plain(raw.get("fee")), 0, 100_000) or 0.0,
     }
 
 
@@ -236,8 +251,11 @@ def _flow(raw: Mapping[str, Any]) -> dict[str, Any]:
     if raw["kind"] not in FLOWS:
         raise BookError("invalid")
     row = {**_meter(raw), "kind": raw["kind"], "price": _number(raw.get("price"), 0, 10_000)}
-    row |= {"fee": _number(raw.get("fee"), 0, 100_000), "watch": raw.get("watch") is not False}
-    row["budget"] = _number(raw.get("budget"), 0, 100_000) or 0.0
+    row |= {
+        "fee": _number(_plain(raw.get("fee")), 0, 100_000),
+        "watch": raw.get("watch") is not False,
+    }
+    row["budget"] = _number(_plain(raw.get("budget")), 0, 100_000) or 0.0
     water = raw["kind"] == "water"
     row["drain"] = _number(raw.get("drain"), 0, 10_000) if water else None
     row["source"] = _source(raw.get("source"), row["price"]) if water else None
@@ -347,6 +365,8 @@ class Book:
         self.overs: dict[str, str] = data.get("overs") or {}
         # Det, der er sagt til om, som bruger mere hele døgnet: {måleren: [watt, dagen]}
         self.grown: dict[str, list[Any]] = data.get("grown") or {}
+        # Det, der er sagt til om, som er glemt tændt: {måleren: hvornår den begyndte}
+        self.left: dict[str, float] = data.get("left") or {}
         self.levels: dict[str, float] = {}  # bilens batteri lige nu i procent. Gemmes ikke
         for key, machine in self.machines.items():
             for name, empty in (
@@ -393,6 +413,7 @@ class Book:
             "over": self.over,
             "overs": self.overs,
             "grown": self.grown,
+            "left": self.left,
         }
 
     # --- backup ----------------------------------------------------------------------------
@@ -443,6 +464,7 @@ class Book:
         self.rates = old.rates or self.rates
         self.news, self.free, self.big = old.news, old.free, old.big
         self.over, self.overs, self.grown = old.over, old.overs, old.grown
+        self.left = old.left
         quiet = {f["id"] for f in self.settings["flows"] if not f["night"]}
         self.leaks = {k: row for k, row in old.leaks.items() if k not in quiet}
         for key, machine in self.machines.items():
@@ -1060,13 +1082,14 @@ class Book:
             new["extra"] = _number(raw["extra"], -100, 100) or 0.0
         if "vat" in raw:
             new["vat"] = _number(raw["vat"], 0, 100) or 0.0
-        for name in ("voice", "solar", "free", "grow"):
+        for name in ("voice", "solar", "free", "grow", "left"):
             if name in raw:
                 new[name] = raw[name] is True
         tops = {"sell": 100, "base": 20_000, "limit": 100, "fees": 10_000, "budget": 100_000}
         for name, top in tops.items():
             if name in raw:
-                new[name] = _number(raw[name], 0, top) or 0.0
+                value = _plain(raw[name]) if name == "budget" else raw[name]
+                new[name] = _number(value, 0, top) or 0.0
         if new["budget"] != self.settings["budget"]:
             self.over = ""  # en ny grænse er en ny besked værd
         if "battery" in raw:
