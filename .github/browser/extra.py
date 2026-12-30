@@ -225,3 +225,11 @@ async def run(page: Any, house: Any, base: str) -> None:
     await page.locator("dialog[open]").wait_for(state="hidden")
     row = await saved()
     assert row["price"] == 70 and row["source"] is None, row
+    # Er siden forladt, når svaret kommer, må en besked eller et vindue ikke give en fejl
+    await page.evaluate("""() => {
+        const el = document.createElement("wattmate-card");
+        const find = (root) => [...root.querySelectorAll("*")].flatMap((x) =>
+            [x, ...(x.shadowRoot ? find(x.shadowRoot) : [])]);
+        el._hass = find(document).find((x) => x.localName === "wattmate-panel")._hass;
+        el.toast("x"); el.open("<p>x</p>");
+    }""")
