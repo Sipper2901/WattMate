@@ -15,6 +15,8 @@ from .const import FLOWS
 from .prices import QUARTER, Prices, floor, within
 
 MAX_MACHINES, MAX_RUNS = 100, 200
+MAX_SHAPE = 2000  # kvarterer, der huskes af en kørsel. Det er tre uger
+LONG = timedelta(days=366)  # noget, der er tændt altid, er ikke en kørsel
 ROW_ID = re.compile(r"^[0-9a-f]{12}$")
 # slags -> (timer, kWh, minutter uden forbrug, før den er færdig). Det er typiske tal.
 KINDS: dict[str, tuple[float, float, int]] = {
@@ -92,6 +94,7 @@ SETTINGS: dict[str, Any] = {
     "flows": [],  # vand og varme: {"id", "kind", "name", "show", "price", "fee", "night",
     # "watch", "drain", "source", "budget"}
     "green": "",  # hvad der er den bedste tid: "" = billigst, "mix" = begge dele, "green" = CO₂
+    "grow": True,  # sig til, når der bliver brugt mere hele døgnet
     "free": True, "free_to": None,  # sig til, når prisen er under så meget. None = appens grænse
     "battery": None,  # husbatteriet: {"size", "power", "loss", "keep", "wear", "sensor"}
     "colors": [],  # egne farver til billig, mellem og dyr. Tom = appens
@@ -117,7 +120,7 @@ class BookError(ValueError):
 
 
 def _text(value: Any, size: int = 80) -> str:
-    return " ".join(str(value or "").split())[:size]
+    return " ".join(str(value or "").split())[:size].strip()
 
 
 def _entity(value: Any, domains: tuple[str, ...]) -> str:
@@ -172,7 +175,7 @@ def _run(raw: Mapping[str, Any]) -> dict[str, Any]:
     if not (ROW_ID.match(raw["id"]) and start.tzinfo and end.tzinfo and start < end):
         raise BookError("backup")
     # En kørsel på tusind år ville fylde hele hukommelsen med kvarterer
-    if start.year < 2000 or end.year > 2100 or end - start > timedelta(days=366):
+    if start.year < 2000 or end.year > 2100 or end - start > LONG:
         raise BookError("backup")
     kwh = _number(raw["kwh"], 0, 1_000_000)
     if kwh is None or raw["kind"] not in KINDS:
@@ -190,9 +193,11 @@ def _run(raw: Mapping[str, Any]) -> dict[str, Any]:
         "measured": bool(raw["measured"]),
     }
     if row["measured"]:
-        row["shape"] = [_number(x, 0, 1000) or 0.0 for x in raw["shape"][:400]] or [kwh]
+        row["shape"] = [_number(x, 0, 1_000_000) or 0.0 for x in raw["shape"][:MAX_SHAPE]] or [kwh]
     if PROGRAM.match(str(raw.get("program") or "")):
-        row.update(program=raw["program"], timed=bool(raw.get("timed")))
+        row["program"] = raw["program"]
+        if "timed" in raw:
+            row["timed"] = bool(raw["timed"])
     return row
 
 
@@ -335,6 +340,8 @@ class Book:
         self.over = str(data.get("over") or "")
         # Det samme for vand og varme: {måleren: "2026-12 about"}
         self.overs: dict[str, str] = data.get("overs") or {}
+        # Det, der er sagt til om, som bruger mere hele døgnet: {måleren: [watt, dagen]}
+        self.grown: dict[str, list[Any]] = data.get("grown") or {}
         self.levels: dict[str, float] = {}  # bilens batteri lige nu i procent. Gemmes ikke
         for key, machine in self.machines.items():
             for name, empty in (
@@ -379,6 +386,7 @@ class Book:
             "big": self.big,
             "over": self.over,
             "overs": self.overs,
+            "grown": self.grown,
         }
 
     # --- backup ----------------------------------------------------------------------------
@@ -422,6 +430,9 @@ class Book:
     def go_on(self, old: Book) -> None:
         """Bogen er hentet fra en backup, men det, der kører, er nu og ikke dengang."""
         self.paused = old.paused
+        # Det, der allerede er sagt til om, skal ikke siges igen
+        self.news, self.free, self.big = old.news, old.free, old.big
+        self.over, self.overs, self.grown = old.over, old.overs, old.grown
         for key, machine in self.machines.items():
             if (now := old.machines.get(key)) is None:
                 continue
@@ -533,7 +544,8 @@ class Book:
     def favourite(self, key: str, program: str) -> None:
         """Det program, der altid bruges. Tomt = det, der står på maskinen."""
         machine = self.machine(key)
-        if program and not machine["starter"]:
+        own = machine["starter"].startswith(APPLIANCE) and PROGRAM.match(program)
+        if program and not machine["chooser"] and not own:
             raise BookError("starter")
         machine["program"] = _text(program, 120)
 
@@ -855,6 +867,19 @@ class Book:
         """Det er i orden. Fra nu af er det nye forbrug det normale."""
         self.machine(key).update(odd=None, calm=_iso(now))
 
+    def more_always(self, found: Mapping[str, tuple[str, float, float]], today: date) -> list[str]:
+        """De målere, der skal siges til om. Det samme bliver kun sagt igen, når det er vokset."""
+        # Efter fem uger er det, der blev sagt til om, selv blevet det, der sammenlignes med
+        old = (today - timedelta(days=35)).isoformat()
+        self.grown = {k: row for k, row in self.grown.items() if row[1] > old}
+        new = [
+            k for k, (_, watts, before) in found.items()
+            if k not in self.grown
+            or watts - self.grown[k][0] >= max(30, (self.grown[k][0] - before) / 2)
+        ]  # fmt: skip
+        self.grown |= {k: [found[k][1], today.isoformat()] for k in new}
+        return new
+
     def too_much(self, bill: Mapping[str, Any] | None, flow: str = "") -> tuple[str, float] | None:
         """("over" eller "about", beløbet), når regningen er for høj. Kun nyt bliver sagt.
         flow er måleren af vand eller varme. Uden den er det strømmen.
@@ -976,13 +1001,13 @@ class Book:
         if deaf and now - datetime.fromisoformat(deaf) < DEAF:
             return None
         machine["run"] = None
-        if seen - start < timedelta(minutes=2) or run["kwh"] < 0.02:
+        if not timedelta(minutes=2) <= seen - start <= LONG or run["kwh"] < 0.02:
             return None
         average, cycle = prices.average(start, zone), machine["cycle"]
         near = cycle and abs(datetime.fromisoformat(cycle["start"]) - start) < timedelta(hours=1)
         program = {"program": cycle["program"]} if near and cycle["program"] else {}
         count = math.ceil((seen - start) / QUARTER)
-        shape = run["shape"][: max(count, 1)] or [run["kwh"]]
+        shape = run["shape"][: min(max(count, 1), MAX_SHAPE)] or [run["kwh"]]
         return self._add(
             {
                 "machine": key, "name": machine["name"], "kind": machine["kind"],
@@ -1012,7 +1037,7 @@ class Book:
             new["extra"] = _number(raw["extra"], -100, 100) or 0.0
         if "vat" in raw:
             new["vat"] = _number(raw["vat"], 0, 100) or 0.0
-        for name in ("voice", "solar", "free"):
+        for name in ("voice", "solar", "free", "grow"):
             if name in raw:
                 new[name] = raw[name] is True
         tops = {"sell": 100, "base": 20_000, "limit": 100, "fees": 10_000, "budget": 100_000}

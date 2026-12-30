@@ -13,7 +13,7 @@
 - 🇩🇰 **Finds your price in Denmark.** Choose your deal and get the price with grid tariff, taxes and VAT.
 - ⚡ **The cheapest time for each machine.** Such as washing machine, dishwasher, electric car and 3D printer.
 - 🎉 **Almost free power.** Get told when power costs next to nothing with everything included, or when the price is below zero. You can change the limit.
-- 👻 **Always-on power.** Under *Usage* you see what draws power around the clock and what it costs a year.
+- 👻 **Always-on power.** Under *Usage* you see what draws power around the clock and what it costs a year. If something starts using clearly more than four weeks ago, you are told.
 - 🔋 **Home battery.** Enter the size of the battery under the cogwheel, and WattMate shows when it pays to charge it and when to use it. It doesn't control the battery itself, but fires the event `wattmate_battery` with `do` (`charge`, `use` or `rest`) for an automation to use.
 - 🌿 **Or the greenest time.** Choose under the cogwheel whether the best time is the cheapest, the one with the least CO₂, or a bit of both. The figures are Energinet's forecast for the rest of today and tomorrow, and they are only fetched once you have chosen it. Denmark only.
 - 📟 **You choose what has a meter.** WattMate then sees when the machine runs and learns its real use.

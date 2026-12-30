@@ -13,7 +13,7 @@
 - 🇩🇰 **Finder din elpris selv.** Vælg din elaftale, og få prisen med nettarif, afgifter og moms.
 - ⚡ **Billigste tid til hver maskine.** Fx vaskemaskine, opvaskemaskine, elbil og 3D-printer.
 - 🎉 **Næsten gratis strøm.** Få besked, når strømmen koster under 10 øre med det hele, eller når den koster under 0 kr. Grænsen kan du selv ændre.
-- 👻 **Skjult strømforbrug.** Under *Forbrug* ser du, hvad der trækker strøm hele døgnet, og hvad det koster om året.
+- 👻 **Skjult strømforbrug.** Under *Forbrug* ser du, hvad der trækker strøm hele døgnet, og hvad det koster om året. Begynder noget at bruge klart mere end for fire uger siden, får du besked.
 - 🔋 **Husbatteri.** Skriv batteriets størrelse under tandhjulet, så viser WattMate, hvornår det betaler sig at lade op og at bruge af det. Den styrer ikke selv batteriet, men sender hændelsen `wattmate_battery` med `do` (`charge`, `use` eller `rest`), som en automation kan bruge.
 - 🌿 **Eller den grønneste tid.** Vælg under tandhjulet, om den bedste tid er den billigste, den, der udleder mindst CO₂, eller lidt af begge dele. Tallene er Energinets prognose for resten af i dag og i morgen, og de bliver først hentet, når du har valgt det. Kun i Danmark.
 - 📟 **Du vælger selv, hvad der har en måler.** Så ser WattMate, når maskinen kører, og lærer dens rigtige forbrug.

@@ -226,7 +226,8 @@ export const flowsForm = (app) => {
 /** Det, der trækker strøm hele døgnet, og hvad det koster om året. */
 const hiddenView = (app, found) => {
   if (!found) return "";
-  const line = (icon, name, r) => (r ? `<tr><td>${icon} ${name}</td><td>${esc(app.num(r.watts, r.watts < 10 ? 1 : 0))} W</td><td><b>${r.cost === null ? `${kwh(app, r.kwh)}` : app.t("h_year", { cost: app.money(r.cost) })}</b></td></tr>` : "");
+  const change = (n) => (n === null || Math.abs(n) < 5 ? "" : `<br><small>${app.t(n > 0 ? "h_more" : "h_less", { w: app.num(Math.abs(n), 0) })}</small>`);
+  const line = (icon, name, r) => (r ? `<tr><td>${icon} ${name}${change(r.more)}</td><td>${esc(app.num(r.watts, r.watts < 10 ? 1 : 0))} W</td><td><b>${r.cost === null ? `${kwh(app, r.kwh)}` : app.t("h_year", { cost: app.money(r.cost) })}</b></td></tr>` : "");
   return `<h2>👻 ${app.t("h_title")}</h2><div class="eat"><table>${line("🏠", app.t("h_house"), found.house)}${found.rows.map((r) => line("🔌", esc(r.name), r)).join("")}${line("❔", app.t("h_rest"), found.rest)}</table><small>${app.t("h_hint")}</small></div>`;
 };
 

@@ -42,6 +42,7 @@ BIG_DAY = {"water": 0.15, "heat": 8.0}  # så mange m³ eller kWh mere end norma
 ROLLING = {"day": 1, "week": 7, "month": 30}  # dage
 CALENDAR = {"quarter": 3, "half": 6, "year": 12}  # måneder
 # Tællere, der begynder forfra, er et dårligere gæt end enhedens samlede forbrug
+MORE = (30, 1.3)  # så mange watt og så meget mere hele døgnet er værd at sige til om
 SHORT = re.compile(
     r"today|yesterday|daily|week|month|year|hour|i_dag|i_gaar|i_gar|dogn|maaned|maned|seneste|last"
 )
@@ -123,10 +124,12 @@ def unusual(hours: Hours, now: datetime, least: float) -> tuple[float, float] | 
     return last, usual
 
 
-def always(hours: Hours, now: datetime) -> float | None:
+def always(hours: Hours, now: datetime, ago: int = 0) -> float | None:
     """Det, der altid bliver brugt, i watt: de seks timer i træk den sidste uge med det laveste
-    forbrug. Et køleskab går til og fra, så én time er ikke nok. None = der er målt for kort tid."""
-    last = now.timestamp() // HOUR * HOUR - HOUR
+    forbrug. Et køleskab går til og fra, så én time er ikke nok. None = der er målt for kort tid.
+
+    ago er, hvor mange dage der skal ses tilbage."""
+    last = now.timestamp() // HOUR * HOUR - HOUR - ago * 24 * HOUR
     begin = last - 7 * 24 * HOUR
     rows = {h: k for h, k in hours.items() if begin <= h < last}
     if len(rows) < 5 * 24:
@@ -146,23 +149,38 @@ def hidden(
     recent = [p for h, p in prices.items() if h >= now.timestamp() - 30 * 24 * HOUR]
     price = sum(recent) / len(recent) if recent else None
 
-    def row(name: str, watts: float) -> dict[str, Any]:
+    def row(name: str, watts: float, before: float | None = None) -> dict[str, Any]:
         kwh = watts * 8.76
         cost = None if price is None else round(kwh * price, 2)
-        return {"name": name, "watts": round(watts, 1), "kwh": round(kwh), "cost": cost}
+        more = None if before is None else round(watts - before, 1)  # siden for fire uger siden
+        return {
+            "name": name, "watts": round(watts, 1), "kwh": round(kwh), "cost": cost, "more": more,
+        }  # fmt: skip
 
     whole = always(house, now)
-    rows = [row(name, w) for name, h in meters if (w := always(h, now)) is not None and w >= 0.5]
+    rows = [
+        row(name, w, always(h, now, 28))
+        for name, h in meters
+        if (w := always(h, now)) is not None and w >= 0.5
+    ]
     if whole is None and not rows:
         return None
     rows.sort(key=lambda r: -r["watts"])
     known = sum(r["watts"] for r in rows)
     return {
-        "house": None if whole is None else row("", whole),
+        "house": None if whole is None else row("", whole, always(house, now, 28)),
         # Det, ingen af målerne kan forklare
         "rest": row("", whole - known) if whole is not None and rows and whole > known else None,
         "rows": rows,
     }
+
+
+def grown(hours: Hours, now: datetime) -> tuple[float, float] | None:
+    """(watt nu, watt for fire uger siden), hvis der bliver brugt klart mere hele døgnet."""
+    new, old = always(hours, now), always(hours, now, 28)
+    if new is None or old is None or new < old + MORE[0] or new < old * MORE[1]:
+        return None
+    return new, old
 
 
 def usual_day(hours: Hours, now: datetime) -> dict[int, float]:
@@ -407,6 +425,27 @@ async def big_days(
             state = usage.hass.states.get(row["id"])
             name = row["name"] or (str(state.name) if state else row["id"])
             out.append((row["id"], name, row["kind"], *found))
+    return out
+
+
+async def growing(
+    usage: Usage, settings: Mapping[str, Any], house: str, now: datetime
+) -> dict[str, tuple[str, float, float]]:
+    """{måler: (navn, watt nu, watt før)} for det, der er begyndt at bruge mere hele døgnet.
+
+    Nøglen er tom for hele huset."""
+    grid, _, devices = await energy_overview(usage.hass)
+    grid = grid or [house] * bool(house)
+    meters = [m for m in merge(settings["meters"], devices) if m["show"]]
+    hours = await usage.hours([*grid, *(m["id"] for m in meters)], now)
+    out: dict[str, tuple[str, float, float]] = {}
+    if found := grown(add(hours.get(g, {}) for g in grid), now):
+        out[""] = ("", *found)
+    for meter in meters:
+        if found := grown(hours.get(meter["id"], {}), now):
+            state = usage.hass.states.get(meter["id"])
+            name = meter["name"] or (str(state.name) if state else meter["id"])
+            out[meter["id"]] = (name, *found)
     return out
 
 

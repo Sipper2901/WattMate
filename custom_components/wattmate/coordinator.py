@@ -41,7 +41,7 @@ from .prices import QUARTER, Prices, floor, read
 from .sheet import LIKELY, MAKERS, clean, fetch
 from .speak import Speak
 from .undo import Undo
-from .usage import Usage, big_days, house_day, overview, running_water
+from .usage import Usage, big_days, growing, house_day, overview, running_water
 
 _LOGGER = logging.getLogger(__name__)
 NORDPOOL = "nordpool:"  # Home Assistants egen Nord Pool har ingen liste i sensoren
@@ -156,6 +156,17 @@ SAY = {
         "{name}: {used} yesterday. It is usually {usual} a day.",
     ),
     "litres": ("{n} liter", "{n} litres"),
+    "grow": ("Noget bruger mere strøm hele døgnet", "Something uses more power around the clock"),
+    "grow_row": (
+        "{name}: {watts} W mod {before} W for fire uger siden.",
+        "{name}: {watts} W, up from {before} W four weeks ago.",
+    ),
+    "grow_house": ("Hele huset", "The whole house"),
+    "grow_cost": ("Det koster ca. {cost} mere om året.", "That costs about {cost} more a year."),
+    "grow_look": (
+        "Se efter, om noget nyt er sat til eller ikke bliver slukket.",
+        "Check whether something new is plugged in or isn't being switched off.",
+    ),
     "water_new": ("Ny pris på vand", "New water price"),
     "water_new_text": (
         "{name}: 1 m³ koster nu {new} (før {old}), og det faste beløb er {fee} om året.",
@@ -1308,6 +1319,7 @@ class WattMate:
             )
             text = self.say("big_text", name=name, used=used, usual=usual)
             await self._push(self.say("big"), text, f"wattmate-big-{entity}")
+        await self._grown(local)
         before = json.dumps(self.book.leaks)
         for entity in list(self.book.leaks):
             if entity not in found:  # der bliver ikke set efter den mere
@@ -1318,6 +1330,39 @@ class WattMate:
                 await self._push(self.say("leak"), text, f"wattmate-leak-{entity}")
         if before != json.dumps(self.book.leaks):
             await self.changed()
+
+    async def _grown(self, local: datetime) -> None:
+        """Bliver der brugt mere hele døgnet end for fire uger siden?"""
+        if not self.book.settings["grow"]:
+            return
+        try:
+            found = await growing(self.usage, self.book.settings, self.house, local)
+        except Exception:  # statistikken må ikke kunne vælte os
+            _LOGGER.warning("Forbruget hele døgnet kunne ikke læses", exc_info=True)
+            return
+        told = dict(self.book.grown)
+        new = self.book.more_always(found, local.date())
+        if told != self.book.grown:
+            await self.changed()
+        if not new:
+            return
+        rows = [
+            self.say(
+                "grow_row",
+                name=found[k][0] or self.say("grow_house"),
+                watts=round(found[k][1]),
+                before=round(found[k][2]),
+            )
+            for k in new
+        ]
+        # Huset har det hele med. Ellers er det målerne lagt sammen
+        more = sum(found[k][1] - found[k][2] for k in ([""] if "" in new else new))
+        prices = list(self.prices.slots.values())
+        if prices:
+            cost = more * 8.76 * sum(prices) / len(prices)
+            rows.append(self.say("grow_cost", cost=self.money(cost, 0)))
+        rows.append(self.say("grow_look"))
+        await self._push(self.say("grow"), "\n".join(rows), "wattmate-grow")
 
     # --- næsten gratis strøm ---------------------------------------------------------------
 
@@ -1584,7 +1629,7 @@ class WattMate:
             self.read_prices()
             self.tell()
         for key, machine in list(self.book.machines.items()):
-            if machine["battery"] == entity:
+            if machine["battery"] == entity and key in self.book.machines:
                 self.read_levels()
                 await self._charged(key)
         save = self._measure(entity)

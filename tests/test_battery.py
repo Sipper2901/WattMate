@@ -1,9 +1,11 @@
 """Husbatteriet, skjult strømforbrug og næsten gratis strøm."""
 
+import json
 import random
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from itertools import product
+from unittest.mock import patch
 
 import pytest
 from homeassistant.util import dt as dt_util
@@ -16,7 +18,7 @@ from test_integration import ask, entry, prices  # noqa: F401
 from custom_components.wattmate.battery import doing, plan
 from custom_components.wattmate.book import Book, BookError
 from custom_components.wattmate.prices import QUARTER, Prices
-from custom_components.wattmate.usage import HOUR, always, hidden, usual_day
+from custom_components.wattmate.usage import HOUR, always, grown, hidden, usual_day
 
 NOW = datetime(2026, 12, 28, 12, tzinfo=UTC)
 SETUP = {"size": 10.0, "power": 5.0, "loss": 10.0, "keep": 0.0, "wear": 0.0}
@@ -113,6 +115,49 @@ def test_skjult_forbrug() -> None:
     assert 45 <= found["rest"]["watts"] <= 55 and found["house"]["watts"] > 90
     assert hidden({}, [], {}, NOW) is None
     assert usual_day(house, NOW)[NOW.hour] > 0
+
+
+def test_mere_hele_doegnet() -> None:
+    end = NOW.timestamp() // HOUR * HOUR
+    new = {end - HOUR * i: 0.15 if i < 24 * 9 else 0.06 for i in range(1, 24 * 40)}
+    assert grown(new, NOW) == (150, 60)
+    row = hidden(new, [("TV", new)], {}, NOW)
+    assert row["house"]["more"] == 90 and row["rows"][0]["more"] == 90
+    assert grown({h: 0.15 for h in new}, NOW) is None
+    assert grown(dict(list(new.items())[: 24 * 20]), NOW) is None  # ikke målt dengang
+    # 40 W mere er ikke noget særligt i et hus, der altid bruger 500 W
+    assert grown({h: k + 0.44 if k < 0.1 else 0.55 for h, k in new.items()}, NOW) is None
+    book, day = Book(), NOW.date()
+    found = {"": ("", 150, 60), "sensor.tv": ("TV", 100, 5)}
+    assert book.more_always(found, day) == ["", "sensor.tv"]
+    book = Book(json.loads(json.dumps(book.dump())))
+    assert book.more_always(found, day) == []
+    assert book.more_always({}, day) == [] and book.more_always(found, day) == []
+    assert book.more_always({"": ("", 200, 60)}, day) == [""]  # endnu mere
+    assert book.more_always(found, day + timedelta(days=40)) == ["", "sensor.tv"]
+
+
+async def test_besked_om_mere_hele_doegnet(hass, entry, freezer) -> None:  # noqa: F811
+    mate, sent = entry.runtime_data, async_mock_service(hass, "notify", "mobile_app_a")
+    hass.config.language, hass.config.currency = "da", "DKK"
+    mate.book.set_settings({"phones": ["mobile_app_a"]})
+    found = {"": ("", 150.4, 60.0), "sensor.tv": ("TV", 100.0, 5.0)}
+    where = "custom_components.wattmate.coordinator.growing"
+    with patch(where, return_value=found):
+        await mate._grown(mate.now)
+        await mate._grown(mate.now)
+    await hass.async_block_till_done()
+    assert len(sent) == 1
+    text = sent[0].data["message"]
+    assert "Hele huset: 150 W mod 60 W" in text and "TV: 100 W mod 5 W" in text
+    with patch(where, side_effect=OSError):
+        await mate._grown(mate.now)  # statistikken må ikke vælte resten
+    mate.book.grown = {}
+    mate.book.set_settings({"grow": False})
+    with patch(where, return_value=found):
+        await mate._grown(mate.now)
+    await hass.async_block_till_done()
+    assert len(sent) == 1
 
 
 async def test_gratis_stroem_og_batteri(hass, entry, freezer, hass_ws_client) -> None:  # noqa: F811
