@@ -1482,7 +1482,10 @@ class WattMateHome extends Base {
 
   act(act, data, el) {
     if (super.act(act, data, el)) return true;
-    if (act === "home") this.home();
+    if (act === "home") {
+      this.about = null; // ellers peger "Om enheden" på den, der sidst blev trykket på i huset
+      this.home();
+    }
     else if (act === "page") {
       this.dialog.close();
       this.go("/wattmate");
