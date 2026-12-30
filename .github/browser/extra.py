@@ -42,6 +42,20 @@ FLOW = """([months, bill]) => {
 }"""
 
 
+HEAT = """([months, bill]) => {
+  const seek = (root) => root.querySelector("wattmate-panel") || [...root.querySelectorAll("*")]
+    .map((x) => x.shadowRoot && seek(x.shadowRoot)).find(Boolean);
+  const app = seek(document), one = app.usage.flows[0];
+  const weather = { warm: false, since: "year", days: 28, used: 1120, before: 900, expect: 1000,
+    percent: 12, temp: 1.2, temp_before: 3 };
+  app.usage.outdoor = "sensor.ude";
+  app.usage.thermometers = [{ id: "sensor.ude", name: "Ude", out: true }];
+  const heat = { kind: "heat", name: "Fjernvarme", unit: "kWh", weather };
+  app.usage.flows = [{ ...one, ...heat, months, bill }];
+  app.draw();
+}"""
+
+
 async def run(page: Any, house: Any, base: str) -> None:
     async def shot(name: str) -> None:
         if folder := os.environ.get("SHOTS"):
@@ -107,6 +121,17 @@ async def run(page: Any, house: Any, base: str) -> None:
     await page.get_by_text("Over jeres grænse på 250").wait_for()
     await button.scroll_into_view_if_needed()
     await shot("vandmaaneder")
+
+    # Varmen mod vejret, og valget af måleren ude
+    await page.evaluate(HEAT, [water, bill])
+    await page.get_by_text("I bruger 12 % mere varme, end vejret kan forklare").wait_for()
+    await page.get_by_text("Det har været 1,8 grader koldere end samme tid sidste år.").wait_for()
+    await page.locator(".eat .state").last.scroll_into_view_if_needed()
+    await shot("varme")
+    await page.locator("[data-act=flows]").click()
+    assert await page.locator("[name=outdoor]").input_value() == "sensor.ude"
+    await page.goto(f"{base}/wattmate", timeout=90000)
+    await page.locator("[data-act=tab][data-id=usage]").click(timeout=60000)
 
     # En adresse, man skriver, hvor der er to priser at vælge imellem
     await page.locator("[data-act=flows]").click()

@@ -158,6 +158,33 @@ async def test_vand_og_varme(recorder_mock, hass, freezer) -> None:
         assert (await energy_flows(hass))[0]["price"] == pytest.approx(70 / 0.003785, rel=0.01)
 
 
+async def test_varmen_mod_vejret(recorder_mock, hass) -> None:
+    """Hele vejen fra databasen, med en måler ude, der viser fahrenheit."""
+    await async_setup_component(hass, "homeassistant", {})
+    now = dt_util.now()
+    first = now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=70)
+    count = int((now - first).total_seconds() // HOUR)
+    times = [first.astimezone(UTC) + timedelta(hours=i) for i in range(count)]
+    # 7 grader ude (10 graddage) og 1 kWh i timen, og 2 kWh de sidste fire uger i det samme vejr
+    total, rows = 0.0, []
+    for when in times:
+        total += 2 if when > now - timedelta(days=28) else 1
+        rows.append({"start": when, "state": total, "sum": total})
+    async_import_statistics(hass, cubic("sensor.varme", "kWh"), rows)
+    cold = {**meta("sensor.ude", "°F", counter=False), "unit_class": "temperature"}
+    async_import_statistics(
+        hass, cold, [{"start": t, "mean": 44.6, "min": 44.6, "max": 44.6} for t in times]
+    )
+    await async_wait_recording_done(hass)
+    book = Book()
+    book.set_settings({"flows": [{"id": "sensor.varme", "kind": "heat"}]})
+    [row] = await flows(Usage(hass), book.settings, now, "sensor.ude")
+    assert row["weather"]["since"] == "before" and row["weather"]["temp"] == 7
+    assert 95 <= row["weather"]["percent"] <= 100
+    [row] = await flows(Usage(hass), book.settings, now)
+    assert row["weather"] is None
+
+
 def test_ens_egen_pris_gaar_forud() -> None:
     chosen = [{"id": "a", "price": 5.0, "show": False, "night": False, "kind": "water", "name": ""}]
     found = [

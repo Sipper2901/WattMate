@@ -20,11 +20,12 @@ from homeassistant.util.unit_system import METRIC_SYSTEM
 
 from .book import EACH, PERIODS
 from .const import DOMAIN, FLOWS
+from .warmth import against_weather, outdoor, thermometers
 
 HOUR = 3600
 GUESS_FROM = 3 * 24 * HOUR  # så længe skal der være målt, før resten af måneden bliver gættet
 ENERGY, POWER = ("Wh", "kWh", "MWh"), ("W", "kW", "MW")
-UNITS = {"energy": "kWh", "power": "kW", "volume": "m³"}
+UNITS = {"energy": "kWh", "power": "kW", "volume": "m³", "temperature": "°C"}
 # Vand og varme: enheden -> (den, der bliver vist, og hvor mange af dem det er)
 SHOWN: dict[str, tuple[str, float]] = {
     "m³": ("m³", 1), "L": ("m³", 0.001), "mL": ("m³", 1e-6), "gal": ("m³", 0.003785411784),
@@ -374,10 +375,13 @@ def merge_flows(chosen: list[dict[str, Any]], found: list[dict[str, Any]]) -> li
     return rows
 
 
-async def flows(usage: Usage, settings: Mapping[str, Any], now: datetime) -> list[dict[str, Any]]:
-    """Brugt vand og varme i de samme perioder som strømmen."""
+async def flows(
+    usage: Usage, settings: Mapping[str, Any], now: datetime, outside: str = ""
+) -> list[dict[str, Any]]:
+    """Brugt vand og varme i de samme perioder som strømmen, og varmen mod vejret."""
     rows = merge_flows(settings["flows"], await energy_flows(usage.hass))
-    hours, out = await usage.hours((r["id"] for r in rows), now), []
+    hours, out = await usage.hours([*(r["id"] for r in rows), outside], now), []
+    temps = hours.get(outside, {})
     for row in rows:
         mine, state = hours.get(row["id"], {}), usage.hass.states.get(row["id"])
         price = row["known"] if row["price"] is None else row["price"]
@@ -389,6 +393,8 @@ async def flows(usage: Usage, settings: Mapping[str, Any], now: datetime) -> lis
         shown = SHOWN.get(_unit(usage.hass, row["id"]), (usual, 1))[0]
         # Den faste afgift er pr. år, ligesom på regningen
         month = None if price is None else bill(mine, prices, (row["fee"] or 0) / 12, now)
+        weather = against_weather(mine, temps, now) if row["kind"] == "heat" and temps else None
+        row |= {"weather": weather}
         row |= {"name": name, "unit": shown, "bill": month, **summary(mine, prices, now)}
         # Prisen dengang er ikke gemt, så alle månederne er med prisen, som den er nu
         out.append({**row, "months": months(mine, prices, (row["fee"] or 0) / 12, now)})
@@ -504,7 +510,7 @@ class Usage:
         )
 
     async def hours(self, ids: Iterable[str], now: datetime) -> dict[str, Hours]:
-        """{måler: {time: kWh}} for 12-13 måneder. En pris-sensor giver timens gennemsnit."""
+        """{måler: {time: kWh}} for 13-14 måneder. En pris-sensor giver timens gennemsnit."""
         ids = {i for i in ids if i}
         if not ids or "recorder" not in self.hass.config.components:
             return {}
@@ -512,8 +518,9 @@ class Usage:
         async with self._lock:
             if self._day != now.date():  # én gang om dagen læses alt, så rettelser kommer med
                 self._day, self._hours = now.date(), {}
-            # Fra den 1., så den samme måned sidste år er hel
-            year = datetime.fromtimestamp(starts(now)["year"], now.tzinfo).replace(day=1, hour=0)
+            # Fra den 1. og en måned før, så den samme måned og de samme uger sidste år er hele
+            year = datetime.fromtimestamp(starts(now)["year"], now.tzinfo) - timedelta(days=31)
+            year = year.replace(day=1, hour=0)
             begin = year.timestamp() // HOUR * HOUR
             new = ids - self._hours.keys()
             for group, start in ((new, begin), (ids - new, this_hour - 3 * HOUR)):
@@ -597,7 +604,9 @@ async def overview(
     whole = add(found.get(g, {}) for g in grid)
     spent = add(found.get(c, {}) for c in costs)
     prices = past_prices(_sensor_only(found.get(own, {}), now), slots, spent, whole)
-    rows, flowing = [], await flows(usage, settings, now)
+    thermo = thermometers(hass)
+    outside = outdoor(settings["outdoor"], thermo)
+    rows, flowing = [], await flows(usage, settings, now, outside)
     for meter in meters:
         state = hass.states.get(meter["id"])
         name = meter["name"] or (str(state.name) if state else meter["id"])
@@ -615,6 +624,8 @@ async def overview(
         "meters": sorted(rows, key=lambda r: -r["periods"]["month"]["kwh"]),
         "other": candidates(hass, [*grid, *(m["id"] for m in meters)]),
         "flows": flowing,
+        "outdoor": outside,
+        "thermometers": thermo,
         "other_flows": flow_candidates(hass, (f["id"] for f in flowing)),
         "periods": {"house": settings["periods_house"], "each": settings["periods_each"]},
         "all": {"house": list(PERIODS), "each": list(EACH)},
