@@ -34,8 +34,8 @@ ROWS = {
 }  # fmt: skip
 # Kun om det er udfyldt, for selv tallene kan sige noget om, hvem man er
 HIDE = {
-    "address", "code", "kids", "latitude", "longitude", "number", "people", "place", "plans",
-    "serial", "tag", "token",
+    "address", "addresses", "code", "kids", "latitude", "longitude", "number", "people", "place",
+    "plans", "serial", "tag", "token",
 }  # fmt: skip
 DOMAINS = {
     "ai_task", "binary_sensor", "button", "calendar", "camera", "climate", "device_tracker",
