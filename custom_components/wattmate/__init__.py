@@ -165,6 +165,10 @@ async def _usage(mate: WattMate, data: dict[str, Any]) -> Any:
     return await mate.used()
 
 
+async def _live(mate: WattMate, data: dict[str, Any]) -> Any:
+    return {"rows": house.live(mate.hass, mate.house, mate.book.settings["live"])}
+
+
 async def _run(mate: WattMate, data: dict[str, Any]) -> Any:
     start = _next(mate, data.get("at")) or (_when(data["start"]) if data.get("start") else None)
     return await mate.begin(data["id"], str(data.get("program") or ""), start)
@@ -232,6 +236,10 @@ async def _compare(mate: WattMate, data: dict[str, Any]) -> Any:
     return await mate.compare_deals()
 
 
+async def _bid(mate: WattMate, data: dict[str, Any]) -> Any:
+    return await mate.bid(data["bid"])
+
+
 async def _deal(mate: WattMate, data: dict[str, Any]) -> None:
     await mate.use_deal(data)
 
@@ -255,6 +263,7 @@ ACTIONS: dict[str, Action] = {
     "favourite": _favourite,
     "programs": _programs,
     "usage": _usage,
+    "live": _live,
     "stop": _stop,
     "silent": _silent,
     "started": _started,
@@ -267,6 +276,7 @@ ACTIONS: dict[str, Action] = {
     "water_price": _water_price,
     "firms": _firms,
     "compare": _compare,
+    "bid": _bid,
     "deal": _deal,
     "sources": _sources,
     "test": _test,
@@ -281,6 +291,7 @@ ADMIN = (
     "water_price",
     "firms",
     "compare",
+    "bid",
     "deal",
 )  # her vælges det, der kan tændes
 

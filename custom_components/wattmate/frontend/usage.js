@@ -84,6 +84,16 @@ const monthsView = (app, data) => {
   return rows && `<h2>${app.t("m_title")}</h2><div class="eat">${rows}</div>`;
 };
 
+/** Hvad tilbuddet ville have kostet, måned for måned. Den billigste står med fed. */
+export const bidView = (app, { mine, offer, days, kwh: used, months, guess }) => {
+  const gap = offer - mine;
+  const two = (a, b) => `<td>${a <= b ? `<b>${esc(app.money(a))}</b>` : esc(app.money(a))}</td><td>${b < a ? `<b>${esc(app.money(b))}</b>` : esc(app.money(b))}</td>`;
+  const name = (m) => new Date(`${m}-15T12:00:00`).toLocaleDateString(app._hass.language || "en", { month: "short", year: "2-digit" });
+  return `<div class="best"><b>${Math.abs(gap) < 1 ? app.t("bid_same") : app.t(gap < 0 ? "bid_less" : "bid_more", { cost: app.money(Math.abs(gap)) })}</b><br>${app.t("bid_over", { days, kwh: app.num(used, 0) })}</div>
+    <div class="eat"><table><tr><th></th><th>${app.t("bid_mine")}</th><th>${app.t("bid_theirs")}</th></tr>${months.map((m) => `<tr><td>${esc(name(m.month))}</td>${two(m.mine, m.offer)}</tr>`).join("")}</table></div>
+    <p class="sub">${app.t("bid_past")}${guess ? ` ${app.t("bid_guess")}` : ""}</p>`;
+};
+
 /** Ens elaftale mod de billigste. Der kan ikke skiftes herfra, for det sker hos elselskabet. */
 export const compareForm = async (app) => {
   app.open(`${app.head(`⚖️ ${app.t("c_title")}`)}<p>${app.t("loading")}</p><p class="err" role="status"></p>`);
@@ -109,8 +119,23 @@ export const compareForm = async (app) => {
     ${near.length ? `<h3>${app.t("c_near")}</h3>${table(near)}` : ""}
     <h3>${app.t("c_best")}</h3>${best.length ? table(best) : `<div class="empty">${app.t("c_none")}</div>`}
     <p class="sub">${app.t("c_hint")}</p>
+    <h3>📨 ${app.t("bid")}</h3><form><p class="sub">${app.t("bid_how")}</p>
+      <label>${app.t("bid_kind")}<select name="kind"><option value="fixed">${app.t("bid_fix")}</option><option value="hour">${app.t("bid_hour")}</option></select></label>
+      <label>${app.t("bid_price")}<input name="price" inputmode="decimal" required></label>
+      <label>${app.t("bid_monthly")}<input name="monthly" inputmode="decimal"></label>
+      <p class="err" role="alert"></p><div class="acts"><button class="btn go">${app.t("bid_do")}</button></div></form><div id="bid" role="status"></div>
     <div class="acts"><button class="btn" data-act="deal">${app.t("changeDeal")}</button><button class="btn" data-act="close">${app.t("close")}</button></div>
     <p>${app.t("credit")} <a href="https://stromligning.dk" target="_blank" rel="noopener">Strømligning</a></p>`);
+  app.onSave = async (data) => {
+    // På tilbuddet står der øre
+    const price = Number(String(data.get("price")).trim().replace(",", ".") || NaN) / 100;
+    const answer = await app.do("bid", { bid: { kind: data.get("kind"), monthly: data.get("monthly"), price: Number.isFinite(price) ? price : "x" } });
+    const place = app.dialog.querySelector("#bid");
+    if (!place || !answer) return;
+    app.dialog.querySelector(".err").textContent = "";
+    place.innerHTML = bidView(app, answer);
+    place.scrollIntoView({ block: "nearest" });
+  };
 };
 
 const meter = (app, one, keys) => `<div class="eat"><b>🔌 ${esc(one.name)}</b>${one.from ? `<table>${keys.map((key) => {

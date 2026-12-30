@@ -27,6 +27,7 @@
 - 🍽️ **Opvaskemaskinen på ét tryk.** Tryk *Tilføj den*, så er den sat op. Bagefter er der knapper som *Start kl. 01.00* med prisen på, og den billigste står øverst. Under *Andet tidspunkt* vælger du selv, og sætter, hvornår den senest skal være færdig. Du ser prisen for det billigste tidspunkt nat, morgen, eftermiddag og aften, og for hver halve time det næste døgn. Bosch, Siemens og andre med Home Connect findes af sig selv.
 - ⭐ **Dit favoritprogram** bliver altid brugt. *Se alle programmer* viser tid, strøm og pris for hvert program.
 - 🔎 **Skøn efter din egen model.** Home Connect melder modelnummeret, og WattMate finder selv producentens EU-datablad (Bosch, Siemens, Neff og Gaggenau). Eco er databladets tal, og de andre programmer er skøn ud fra det. For andre mærker kan du skrive tallet fra energimærket.
+- 📡 **Live.** Se, hvad hver enhed bruger lige nu, i watt og kroner i timen. Den, der bruger mest, står øverst, og tallene skifter af sig selv. Kender WattMate husets måler, ser du også, hvor meget resten af huset bruger. Enheder, der måler watt, kommer selv med, og du kan slå dem fra, du ikke vil se.
 - 🧾 **Brugt strøm i kWh og kroner** for hele huset og hver enhed med en måler: i dag, 24 timer, 7 og 30 dage, 3, 6 og 12 måneder. Vælg selv, hvad der vises. Det, du slår fra, bliver stadig talt med.
 - 📅 **Måned for måned.** Se, hvad hver måned har kostet det seneste år, og hvor meget dyrere eller billigere denne måned bliver.
 - 🚨 **Besked, når regningen bliver for høj.** Skriv under tandhjulet, hvad strømmen højst må koste om måneden. Så får du besked, når måneden ser ud til at ende over det.
@@ -98,7 +99,7 @@ Har din sensor kun den rå pris, så skriv moms, tillæg og nettarif under *Moms
 - En maskine tæller som i gang over 10 watt og som færdig, når den ikke har brugt noget i nogle minutter. Begge dele kan ændres.
 - Efter første målte kørsel bruger WattMate maskinens eget forbrug, også hvornår i kørslen den bruger mest.
 
-- Øverst på siden *Forbrug* står **regningen**: strømmen indtil nu, et skøn for hele måneden og sidste måned. Elaftalens abonnement er med, og netselskabets kan skrives under tandhjulet. Med *Sammenlign elaftaler* ser du, hvad de billigste aftaler med timepris ville koste med jeres forbrug.
+- Øverst på siden *Forbrug* står **regningen**: strømmen indtil nu, et skøn for hele måneden og sidste måned. Elaftalens abonnement er med, og netselskabets kan skrives under tandhjulet. Med *Sammenlign elaftaler* ser du, hvad de billigste aftaler med timepris ville koste med jeres forbrug. Har I fået et tilbud, så skriv den faste pris eller tillægget ind, og se måned for måned, hvad jeres eget forbrug ville have kostet med den aftale.
 - Siden *Forbrug* bruger Home Assistants egen statistik. Enhederne fra energi-overblikket er med fra start, og resten føjes til med *Tilføj enhed*. Tallene går kun så langt tilbage, som Home Assistant har målt.
 
 ## Handlinger

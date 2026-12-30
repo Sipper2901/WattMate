@@ -29,14 +29,16 @@ CODES = {
 }  # fmt: skip
 # Her er nøglen et id eller noget, man selv har skrevet
 ROWS = {
-    "bins", "cards", "cases", "cl", "codes", "contracts", "crafts", "drinks", "had", "jobs",
-    "known", "lessons", "lists", "loose", "machines", "mails", "notes", "orders", "packed",
-    "parcels", "placed", "printers", "ratings", "replies", "spools", "tasks", "things",
+    "bins", "cards", "cars", "cases", "cl", "codes", "contracts", "crafts", "drinks", "fed",
+    "had", "jobs", "known", "lessons", "lists", "loose", "machines", "mails", "notes", "orders",
+    "packed", "paints", "parcels", "parts", "past", "pets", "placed", "printers", "ratings",
+    "replies", "spools", "tasks", "things",
 }  # fmt: skip
 # Kun om det er udfyldt, for selv tallene kan sige noget om, hvem man er
 HIDE = {
-    "address", "addresses", "code", "kids", "latitude", "longitude", "number", "people",
-    "phone", "pills", "place", "plans", "serial", "sitter", "tag", "token",
+    "address", "addresses", "chip", "code", "gifts", "kids", "latitude", "longitude", "number",
+    "people", "phone", "pills", "place", "plans", "plate", "serial", "sick", "sitter", "tag",
+    "token", "vet",
 }  # fmt: skip
 DOMAINS = {
     "ai_task", "binary_sensor", "button", "calendar", "camera", "climate", "device_tracker",
