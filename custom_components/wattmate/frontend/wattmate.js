@@ -320,7 +320,7 @@ class Base extends HTMLElement {
 
   toast(text) {
     const el = this.shadowRoot.getElementById("toast");
-    if (el.showPopover) {
+    if (el.showPopover && this.isConnected) {
       // Øverst, også over et åbent vindue
       if (el.matches(":popover-open")) el.hidePopover();
       el.showPopover();
@@ -356,7 +356,7 @@ class Base extends HTMLElement {
     this.dialog.innerHTML = `<div class="box">${html}</div>`;
     this.view = view;
     this.onSave = null;
-    if (!this.dialog.open) this.dialog.showModal();
+    if (!this.dialog.open && this.isConnected) this.dialog.showModal(); // siden kan være forladt imens
   }
 
   head(title) {
