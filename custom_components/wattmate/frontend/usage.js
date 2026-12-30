@@ -45,15 +45,21 @@ const bill = (app, row) => {
     last ? tile("b_last", app.money(last.sum), last.kwh) : "",
   ].join("");
   const { settings, solar } = app.data;
-  const high = settings.budget && (about ? Math.max(about.sum, (now.cost || 0) + fees) : (now.cost || 0) + fees) > settings.budget;
   const known = settings.price === "stromligning" && settings.deal;
-  return `<h2>${app.t("b_title", { month })}</h2><div class="used">${tiles}</div>${settings.budget ? `<div class="state ${high ? "no" : ""}">${high ? "⚠️" : "✓"} ${app.t(high ? "bu_high" : "bu_ok", { cost: app.money(settings.budget) })}</div>` : ""}
+  return `<h2>${app.t("b_title", { month })}</h2><div class="used">${tiles}</div>${limit(app, settings.budget, row)}
     <p class="sub">${fees ? app.t("b_fees", { cost: app.money(fees) }) : app.t("b_nofees")}${solar ? ` ${app.t("b_sold")}` : ""}</p>
     ${app.admin && known ? `<div class="acts"><button class="btn" data-act="deals">⚖️ ${app.t("c_title")}</button></div>` : ""}`;
 };
 
+const limit = (app, budget, { now, about, fees }) => {
+  if (!budget) return "";
+  const spent = (now.cost || 0) + fees;
+  const high = Math.max(about ? about.sum : 0, spent) > budget;
+  return `<div class="state ${high ? "no" : ""}">${high ? "⚠️" : "✓"} ${app.t(high ? "bu_high" : "bu_ok", { cost: app.money(budget) })}</div>`;
+};
+
 /** Måned for måned. Tallene står på hver linje, så søjlen er kun til at se forskellen med. */
-const monthsView = (app, { months, bill: now }) => {
+const monthRows = (app, { months, bill: now }, used, hints) => {
   const about = now && now.about;
   const rows = [...months, ...(about ? [{ month: now.month, kwh: about.kwh, cost: about.sum, about: true }] : [])];
   if (rows.length < 2) return "";
@@ -70,8 +76,12 @@ const monthsView = (app, { months, bill: now }) => {
     const key = diff ? (diff > 0 ? "m_more" : "m_less") : "m_same";
     return `${diff > 0 ? "📈" : diff ? "📉" : "➖"} ${app.t(`${last.about ? "m_will" : "m_was"}`, { month: long(last.month), diff: app.t(key, { n: Math.abs(diff) }), other: long(r.month) })}`;
   });
-  return `<h2>${app.t("m_title")}</h2><div class="eat"><div class="months">${rows.map((r) => `<div class="${r.about ? "about" : ""}"><span>${esc(name(r.month))}</span><i><b style="width:${Math.max(0, (size(r) / top) * 100).toFixed(1)}%"></b></i><span><b>${r.about ? "≈ " : ""}${cost(app, r)}</b><small>${kwh(app, r.kwh)}</small></span></div>`).join("")}</div>
-    <p>${lines.join("<br>")}</p><small>${app.t(money ? "m_hint" : "m_nomoney")}${about ? ` ${app.t("m_about")}` : ""}</small></div>`;
+  return `<div class="months">${rows.map((r) => `<div class="${r.about ? "about" : ""}"><span>${esc(name(r.month))}</span><i><b style="width:${Math.max(0, (size(r) / top) * 100).toFixed(1)}%"></b></i><span><b>${r.about ? "≈ " : ""}${cost(app, r)}</b><small>${used(r.kwh)}</small></span></div>`).join("")}</div>
+    <p>${lines.join("<br>")}</p><small>${app.t(money ? hints[0] : hints[1])}${about ? ` ${app.t("m_about")}` : ""}</small>`;
+};
+const monthsView = (app, data) => {
+  const rows = monthRows(app, data, (n) => kwh(app, n), ["m_hint", "m_nomoney"]);
+  return rows && `<h2>${app.t("m_title")}</h2><div class="eat">${rows}</div>`;
 };
 
 /** Ens elaftale mod de billigste. Der kan ikke skiftes herfra, for det sker hos elselskabet. */
@@ -120,7 +130,13 @@ const flowBill = (app, one) => {
   const { now, about, last, fees } = row;
   const diff = about && last && last.kwh > 0 ? Math.round((about.kwh / last.kwh - 1) * 100) : 0;
   return `<table class="bill">${now.cost === null ? "" : line(app.t("f_now", { month }), now.kwh, now.cost)}${about ? line(app.t("f_about", { month }), about.kwh, about.sum) : ""}${last ? line(app.t("b_last"), last.kwh, last.sum) : ""}</table>
-    <small>${[diff ? `${diff > 0 ? "📈" : "📉"} ${app.t(diff > 0 ? "f_more" : "f_less", { n: Math.abs(diff) })}.` : "", fees ? app.t("f_fees", { cost: app.money(fees) }) : ""].filter(Boolean).join(" ")}</small>`;
+    <small>${[diff ? `${diff > 0 ? "📈" : "📉"} ${app.t(diff > 0 ? "f_more" : "f_less", { n: Math.abs(diff) })}.` : "", fees ? app.t("f_fees", { cost: app.money(fees) }) : ""].filter(Boolean).join(" ")}</small>${limit(app, one.budget, row)}`;
+};
+/** De seneste måneder for vand eller varme, når man vil se dem. */
+const flowMonths = (app, one) => {
+  const rows = monthRows(app, one, (n) => amount(app, one, n), ["m_flowHint", "m_flowNoPrice"]);
+  const open = (app.openFlows || new Set()).has(one.id);
+  return rows && `<div class="acts"><button class="btn" data-act="flow-months" data-id="${esc(one.id)}" aria-expanded="${open}">📅 ${app.t("m_title")}</button></div>${open ? rows : ""}`;
 };
 const FLOW = { water: "💧", heat: "🔥" };
 
@@ -128,7 +144,7 @@ const flow = (app, one, keys, leak) => `<div class="eat"><b>${FLOW[one.kind]} ${
   const row = one.periods[key];
   const from = since(app, one, row);
   return `<tr><td>${app.t(NAMES[key])}${from ? `<br><small>${from}</small>` : ""}</td><td>${amount(app, one, row.kwh)}</td><td><b>${cost(app, row)}</b></td></tr>`;
-}).join("")}</table>${flowBill(app, one)}${one.price === null && one.known === null && app.admin ? `<small>${app.t(one.kind === "water" ? "w_noprice" : "f_noprice")}</small>` : ""}${one.source ? waterFrom(app, one.source.id, one.source.name) : ""}` : `<br><small>${app.t("u_nodata")}</small>`}</div>`;
+}).join("")}</table>${flowBill(app, one)}${flowMonths(app, one)}${one.price === null && one.known === null && app.admin ? `<small>${app.t(one.kind === "water" ? "w_noprice" : "f_noprice")}</small>` : ""}${one.source ? waterFrom(app, one.source.id, one.source.name) : ""}` : `<br><small>${app.t("u_nodata")}</small>`}</div>`;
 
 const flowsView = (app, { flows, other_flows: other, periods }) => {
   if (!flows.length && !(app.admin && other.length)) return "";
@@ -186,7 +202,8 @@ export const flowsForm = (app) => {
   const { flows, other_flows: other } = app.usage;
   const line = (f, i, on) => `<div class="flow"><label class="check"><input type="checkbox" name="f_show" value="${i}" ${on ? "checked" : ""}><span>${FLOW[f.kind]} ${esc(f.name)}<small>${esc(f.id)}</small></span></label>${on || f.price !== undefined ? `<div class="two"><label>${app.t("name")}<input name="f_name_${i}" value="${esc(f.name)}" maxlength="80"></label>
     <label>${app.t("f_price", { unit: f.unit })}<input name="f_price_${i}" inputmode="decimal" value="${f.price === null ? "" : esc(app.plain(f.price, 4))}" placeholder="${f.known === null ? "" : esc(app.plain(f.known, 4))}"></label>
-    <label>${app.t("f_fee")}<input name="f_fee_${i}" inputmode="decimal" value="${f.fee ? esc(app.plain(f.fee, 2)) : ""}"></label></div>
+    <label>${app.t("f_fee")}<input name="f_fee_${i}" inputmode="decimal" value="${f.fee ? esc(app.plain(f.fee, 2)) : ""}"></label>
+    <label>${app.t("f_budget")}<input name="f_budget_${i}" inputmode="decimal" value="${f.budget ? esc(app.plain(f.budget, 2)) : ""}"></label></div><small>${app.t("f_budgetHint")}</small>
     ${f.kind === "water" ? waterPart(app, f, i) : ""}<label class="check"><input type="checkbox" name="f_watch" value="${i}" ${f.watch === false ? "" : "checked"}>${app.t("f_watch")}</label>${f.kind === "water" ? `<label class="check"><input type="checkbox" name="f_night" value="${i}" ${f.night ? "checked" : ""}>${app.t("f_night")}</label>` : ""}` : ""}</div>`;
   app.open(`${app.head(app.t("f_edit"))}<form>${flows.map((f, i) => line(f, i, f.show)).join("")}
     ${flows.length ? `<small>${app.t("f_hint")}</small>` : ""}
@@ -200,7 +217,7 @@ export const flowsForm = (app) => {
   });
   app.onSave = (data) => {
     const [show, night, watch] = [data.getAll("f_show"), data.getAll("f_night"), data.getAll("f_watch")];
-    const old = flows.map((f, i) => ({ id: f.id, kind: f.kind, name: data.get(`f_name_${i}`), price: data.get(`f_price_${i}`), fee: data.get(`f_fee_${i}`), drain: data.get(`f_drain_${i}`), source: app.waterSource[i], watch: watch.includes(String(i)), show: show.includes(String(i)), night: night.includes(String(i)) }));
+    const old = flows.map((f, i) => ({ id: f.id, kind: f.kind, name: data.get(`f_name_${i}`), price: data.get(`f_price_${i}`), fee: data.get(`f_fee_${i}`), budget: data.get(`f_budget_${i}`), drain: data.get(`f_drain_${i}`), source: app.waterSource[i], watch: watch.includes(String(i)), show: show.includes(String(i)), night: night.includes(String(i)) }));
     const added = other.filter((_, i) => show.includes(String(flows.length + i))).map((f) => ({ id: f.id, kind: f.kind, name: f.name, price: "", fee: "", watch: true, show: true, night: true }));
     return save(app, { flows: [...old, ...added] });
   };

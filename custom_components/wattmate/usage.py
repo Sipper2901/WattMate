@@ -344,7 +344,7 @@ def _unit(hass: HomeAssistant, entity: str) -> str:
 def merge_flows(chosen: list[dict[str, Any]], found: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Dem fra energi-overblikket kommer med af sig selv. Ens egen pris går forud."""
     prices = {f["id"]: f["price"] for f in found}
-    usual = {"fee": None, "watch": True, "drain": None, "source": None}
+    usual = {"fee": None, "watch": True, "drain": None, "source": None, "budget": 0.0}
     rows = [{**usual, **f, "known": prices.get(f["id"])} for f in chosen]
     known = {f["id"] for f in chosen}
     for row in found:
@@ -370,9 +370,9 @@ async def flows(usage: Usage, settings: Mapping[str, Any], now: datetime) -> lis
         shown = SHOWN.get(_unit(usage.hass, row["id"]), (usual, 1))[0]
         # Den faste afgift er pr. år, ligesom på regningen
         month = None if price is None else bill(mine, prices, (row["fee"] or 0) / 12, now)
-        out.append(
-            {**row, "name": name, "unit": shown, "bill": month, **summary(mine, prices, now)}
-        )
+        row |= {"name": name, "unit": shown, "bill": month, **summary(mine, prices, now)}
+        # Prisen dengang er ikke gemt, så alle månederne er med prisen, som den er nu
+        out.append({**row, "months": months(mine, prices, (row["fee"] or 0) / 12, now)})
     return sorted(out, key=lambda r: (FLOWS.index(r["kind"]), r["name"].casefold()))
 
 

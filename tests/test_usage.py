@@ -232,7 +232,7 @@ async def test_besked_om_regningen(hass, entry, freezer) -> None:  # noqa: F811
 
     async def used(_self):
         calls.append(1)
-        return {"bill": row}
+        return {"bill": row, "flows": []}
 
     async def at(clock):
         freezer.move_to(f"2026-12-{clock}+00:00")
@@ -247,3 +247,32 @@ async def test_besked_om_regningen(hass, entry, freezer) -> None:  # noqa: F811
             await at(clock)
     assert len(calls) == 2 and len(sent) == 1
     assert "912" in sent[0].data["message"] and "800" in sent[0].data["message"]
+
+
+async def test_graense_for_vand_og_varme(hass, entry, freezer) -> None:  # noqa: F811
+    mate, sent = entry.runtime_data, async_mock_service(hass, "notify", "mobile_app_a")
+    book = mate.book
+    row = {"month": "2026-12", "fees": 50, "now": {"cost": 300}, "about": {"sum": 900}}
+    flow = {"id": "sensor.vand", "kind": "water", "name": "Vand", "price": 60}
+    book.set_settings({"flows": [flow], "phones": ["mobile_app_a"]})
+    assert book.too_much(row, "sensor.vand") is None and book.too_much(row, "sensor.x") is None
+    del book.settings["flows"][0]["budget"]  # gemt, før der var en grænse
+    assert book.too_much(row, "sensor.vand") is None
+    book.set_settings({"flows": [{**flow, "budget": "800"}]})
+    assert Book.restore(book.dump()).settings["flows"][0]["budget"] == 800
+    freezer.move_to("2026-12-20T12:00+00:00")
+
+    async def used(_self):
+        shown = {**book.settings["flows"][0], "bill": row}
+        return {"bill": None, "flows": [shown, {**shown, "id": "sensor.y", "bill": None}]}
+
+    with patch.object(type(mate), "used", used):
+        await mate._bill(mate.now.astimezone(mate.zone))
+        await hass.async_block_till_done()
+    assert len(sent) == 1 and sent[0].data["title"].startswith("Vand:")
+    assert "900" in sent[0].data["message"] and "800" in sent[0].data["message"]
+    assert Book(book.dump()).too_much(row, "sensor.vand") is None  # heller ikke efter en genstart
+    book.set_settings({"flows": [{**flow, "budget": 850}]})
+    assert book.too_much(row, "sensor.vand") == ("about", 900)
+    book.set_settings({"flows": []})
+    assert book.overs == {}

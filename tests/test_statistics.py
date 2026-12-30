@@ -126,6 +126,7 @@ async def test_vand_og_varme(recorder_mock, hass, freezer) -> None:
 
     # Et halvt døgn er for lidt til et skøn, men måneden indtil nu er der
     assert found["utaet"]["bill"]["now"]["cost"] == 15.54 and not found["utaet"]["bill"]["about"]
+    assert found["utaet"]["months"] == [] and found["utaet"]["budget"] == 0
     assert found["stille"]["bill"] is None and found["utaet"]["watch"]
 
     leaks = await running_water(reader, book.settings, now)

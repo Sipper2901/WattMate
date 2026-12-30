@@ -128,6 +128,11 @@ SAY = {
         "I har brugt strøm for {cost} i denne måned. Jeres grænse er {limit}.",
         "You've used power for {cost} this month. Your limit is {limit}.",
     ),
+    "flow_bill": ("{name}: Regningen bliver høj", "{name}: The bill is getting high"),
+    "flow_over": (
+        "Der er brugt {cost} i denne måned. Jeres grænse er {limit}.",
+        "{cost} has been used this month. Your limit is {limit}.",
+    ),
     "deal_gone": ("Din elaftale findes ikke længere", "Your electricity deal no longer exists"),
     "deal_gone_text": (
         "Den er ikke på listen mere, så prisen kan være forkert. Vælg den igen i WattMate.",
@@ -2009,24 +2014,36 @@ class WattMate:
         return await self._push("WattMate", "⚡ ✓", "wattmate-test", level="now")
 
     async def _bill(self, local: datetime) -> None:
-        """Bliver månedens strøm dyrere, end man vil have? Ses der efter én gang om dagen."""
+        """Bliver måneden dyrere, end man vil have? Ses der efter én gang om dagen."""
         if self._billed == local.date() or not 9 <= local.hour < 21:
             return
         self._billed = local.date()
-        if not self.book.settings["budget"]:
+        settings = self.book.settings
+        if not settings["budget"] and not any(f.get("budget") for f in settings["flows"]):
             self._billed = None  # sæt den i dag, og der bliver set efter i dag
             return
         try:
-            bill = (await self.used())["bill"]
+            used = await self.used()
         except Exception:  # statistikken må ikke kunne vælte os
             _LOGGER.warning("Regningen kunne ikke læses", exc_info=True)
             return
-        if found := self.book.too_much(bill):
-            kind, cost = found
+        # Alle tekster laves først, for noget kan blive rettet, mens der sendes
+        rows = []
+        if found := self.book.too_much(used["bill"]):
+            limit = self.money(settings["budget"])
+            text = self.say(f"bill_{found[0]}", cost=self.money(found[1]), limit=limit)
+            rows.append((self.say("bill"), text, "wattmate-bill"))
+        for flow in used["flows"]:
+            if found := self.book.too_much(flow["bill"], flow["id"]):
+                key = "flow_over" if found[0] == "over" else "bill_about"
+                limit = self.money(flow["budget"])
+                text = self.say(key, cost=self.money(found[1]), limit=limit)
+                title = self.say("flow_bill", name=flow["name"])
+                rows.append((title, text, f"wattmate-bill-{flow['id']}"))
+        if rows:
             await self.changed()
-            limit = self.money(self.book.settings["budget"])
-            text = self.say(f"bill_{kind}", cost=self.money(cost), limit=limit)
-            await self._push(self.say("bill"), text, "wattmate-bill")
+        for row in rows:
+            await self._push(*row)
 
     async def _push(
         self,

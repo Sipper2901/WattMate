@@ -75,7 +75,8 @@ label.check input { width: 22px; min-height: 22px; margin: 0; flex: none; }
 summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; margin-top: 8px; }
 summary::before { content: "▸"; margin-right: 8px; }
 details[open] > summary::before { content: "▾"; }
-.toast { position: fixed; left: 50%; bottom: 88px; transform: translateX(-50%); padding: 12px 18px; border-radius: 12px; background: #222; color: #fff; z-index: 9; max-width: 90vw; }
+#toast { position: fixed; inset: auto; left: 50%; bottom: 88px; transform: translateX(-50%); margin: 0; padding: 12px 18px; border: 0; border-radius: 12px; background: #222; color: #fff; z-index: 9; max-width: 90vw; width: max-content; }
+#toast:empty { display: none; }
 .now { display: flex; align-items: center; gap: 14px; padding: 16px; border-radius: 16px; border: 1px solid var(--line); background: var(--card); }
 .now b { font-size: 1.7rem; display: block; }
 .badge { padding: 4px 12px; border-radius: 20px; color: #fff; font-weight: 600; white-space: nowrap; }
@@ -144,7 +145,7 @@ class Base extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
-    this.shadowRoot.innerHTML = `<style>${CSS}${PRICE_CSS}${USAGE_CSS}${lookCss("--wm")}</style><div id="main"></div><dialog></dialog><div id="toast" role="status"></div>`;
+    this.shadowRoot.innerHTML = `<style>${CSS}${PRICE_CSS}${USAGE_CSS}${lookCss("--wm")}</style><div id="main"></div><dialog></dialog><div id="toast" role="status" popover="manual"></div>`;
     this.main = this.shadowRoot.getElementById("main");
     this.dialog = this.shadowRoot.querySelector("dialog");
     this.shadowRoot.addEventListener("click", (e) => {
@@ -315,12 +316,16 @@ class Base extends HTMLElement {
 
   toast(text) {
     const el = this.shadowRoot.getElementById("toast");
-    el.className = "toast";
+    if (el.showPopover) {
+      // Øverst, også over et åbent vindue
+      if (el.matches(":popover-open")) el.hidePopover();
+      el.showPopover();
+    }
     el.textContent = text;
     clearTimeout(this.toasting);
     this.toasting = setTimeout(() => {
-      el.className = "";
       el.textContent = "";
+      if (el.hidePopover && el.matches(":popover-open")) el.hidePopover();
     }, 3500);
   }
 
@@ -952,6 +957,11 @@ class WattMatePanel extends Base {
     else if (act === "usage-add") usageAdd(this);
     else if (act === "usage-choose") usageForm(this);
     else if (act === "flows") flowsForm(this);
+    else if (act === "flow-months") {
+      this.openFlows ||= new Set();
+      if (!this.openFlows.delete(id)) this.openFlows.add(id);
+      this.draw();
+    }
     else if (act === "hub") openHub(this._hass);
     else if (act === "new-machine") this.machineForm({});
     else if (act === "add-found") {
