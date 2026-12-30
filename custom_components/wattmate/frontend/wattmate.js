@@ -1288,6 +1288,11 @@ class WattMatePanel extends Base {
       this.dialog.querySelector("#place").textContent = say(this.lang, "foundAddress");
       load();
     };
+    this.dialog.querySelector("#address").addEventListener("keydown", (e) => {
+      if (e.key !== "Enter") return;
+      e.preventDefault(); // søg i stedet for at gemme
+      this.dialog.querySelector("[data-act=find-address]").click();
+    });
     form.addEventListener("change", (e) => {
       if (e.target.name === "supplier") load();
       else if (e.target.name === "company") products();

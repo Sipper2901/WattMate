@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime, timedelta
 
+from pytest_homeassistant_custom_component.common import async_capture_events
 from test_integration import entry, prices  # noqa: F401
 
 from custom_components.wattmate import mates
@@ -89,8 +90,8 @@ async def test_dagens_overblik_og_billigste_tid(hass, entry) -> None:  # noqa: F
 
 
 async def test_fejlen_bliver_til_en_opgave(hass, entry) -> None:  # noqa: F811
-    mate, asked, events = entry.runtime_data, [], []
-    hass.bus.async_listen("wattmate_using_more", events.append)
+    mate, asked = entry.runtime_data, []
+    events = async_capture_events(hass, "wattmate_using_more")
     raw = {"name": "Vask", "kind": "washer", "meter": "sensor.vask"}
     key = mate.book.save_machine(raw)
     run(mate.book, key, [0.8] * 8 + [1.2] * 2)

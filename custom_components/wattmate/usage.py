@@ -219,9 +219,10 @@ def bill(
             out["last"] = {**last, "sum": round(last["cost"] + fees, 2)}
     begin = max(data, at - 28 * 24 * HOUR)
     recent = total(hours, prices, begin)
-    if at - begin < GUESS_FROM or recent["cost"] is None or recent["kwh"] <= 0:
+    priced = recent["kwh"] - recent["missing"]  # kan blive rundet ned til ingenting
+    if at - begin < GUESS_FROM or recent["cost"] is None or priced <= 0:
         return out
-    price = recent["cost"] / (recent["kwh"] - recent["missing"])
+    price = recent["cost"] / priced
     # Resten af måneden, og dens begyndelse, hvis der ikke er målt fra den 1.
     unknown = after.timestamp() - at + max(0.0, data - first.timestamp())
     more = recent["kwh"] / (at - begin) * unknown
