@@ -52,7 +52,11 @@
 - 💾 **Eksport og import.** Hent alt som én fil under tandhjulet, og hent det ind igen her eller i et andet Home Assistant.
 - 🎨 **Dit eget udseende.** Tryk på paletten øverst, og vælg farve, stil og lys eller mørk. Det følger dig på alle skærme.
 
+Under **Hvad koster det?** kan du sammenligne to apparaters årlige strømforbrug. Indtast gennemsnitspris pr. kWh og pris for udskiftning. Beregningen ser kun på el ved uændrede priser.
+
 ## ✨ Alle Mate-apps under ét
+
+Åbn **✨ → Tilpas forsiden**. Vælg favoritter, stor tekst, enkel visning, dagens plan og månedens besparelse. Valgene gælder alle opdaterede Mate-apps for din bruger i denne browser. Enkel visning gemmer de øvrige genveje under **Alle funktioner**. Brug **Nulstil visning** for at vende tilbage.
 
 Tryk på ✨ øverst. Menuen er den samme i alle syv apps og viser kun det, dine apps kan bruge.
 

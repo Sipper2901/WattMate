@@ -41,6 +41,15 @@ const load = async (app) => {
   return true;
 };
 
+export function payback(values) {
+  const nums = values.map((value) => String(value).trim().replace(",", "."));
+  if (nums.length !== 4 || nums.some((n) => !/^\d+(\.\d+)?$/.test(n) || !Number.isFinite(Number(n)))) return null;
+  const [before, after, rate, cost] = nums.map(Number);
+  const annual = (before - after) * rate;
+  if (!Number.isFinite(annual) || (annual > 0 && !Number.isFinite(cost / annual))) return null;
+  return { annual, years: annual > 0 ? cost / annual : null };
+}
+
 const draw = (app) => {
   const { rows, way } = app.costs;
   const top = app.dialog.scrollTop;
@@ -48,8 +57,21 @@ const draw = (app) => {
   const back = active && active.dataset && active.dataset.act === "cost-step" ? `[data-act="cost-step"][data-id="${active.dataset.id}"][data-n="${active.dataset.n}"]` : "";
   app.open(`${app.head(`💰 ${app.t("k_title")}`)}<p class="sub">${app.t("k_hint")}</p>
     ${way ? "" : `<div class="state no">${app.t("k_way")}${app.admin ? `<div class="acts"><button class="btn" data-act="cost-setup">${app.t("k_choose")}</button></div>` : ""}</div>`}
+    <details class="compare"><summary>${app.t("applianceCompare")}</summary><p class="sub">${app.t("applianceCompareHint")}</p>
+    ${["beforeKwh", "afterKwh", "averageRate", "buyCost"].map((key) => `<label>${app.t(key)}<input type="text" inputmode="decimal" maxlength="12" value="${esc(app.comparison?.[key])}" data-compare="${key}"></label>`).join("")}
+    <p role="status"></p></details>
     ${rows.map((r) => line(app, r)).join("")}<p class="err" role="alert"></p>
     <div class="acts">${app.admin ? `<button class="btn go" data-act="cost-add">＋ ${app.t("k_add")}</button>${way ? `<button class="btn" data-act="cost-setup">🚿 ${app.t("k_hot")}</button>` : ""}` : ""}<button class="btn" data-act="close">${app.t("close")}</button></div>`);
+  const compare = app.dialog.querySelector(".compare");
+  const calculate = () => {
+    const inputs = [...compare.querySelectorAll("input")];
+    app.comparison = Object.fromEntries(inputs.map((e) => [e.dataset.compare, e.value]));
+    const result = payback(inputs.map((e) => e.value));
+    compare.querySelector("[role=status]").textContent = !result ? app.t("fillCompare") : result.years === null ? app.t("noGain")
+      : app.t("gain", { annual: app.money(result.annual), years: app.num(result.years, 1) });
+  };
+  compare.addEventListener("input", calculate);
+  calculate();
   app.dialog.scrollTop = top;
   const again = back && app.dialog.querySelector(back);
   if (again) again.focus();
