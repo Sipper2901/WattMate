@@ -426,7 +426,7 @@ async def test_med_i_den_samlede_backup(hass, entry, tmp_path) -> None:
     mate.book.paused = True  # rejsen er begyndt siden
     seen = await menu.look(menu.made[0])
     assert seen["apps"][0]["state"] == "ok" and "1 maskiner" in seen["apps"][0]["text"]
-    assert len(await menu.restore(["wattmate"], True)) == 2
+    assert len(await menu.restore(["wattmate"], True, seen["preview"])) == 2
     assert json.loads(json.dumps(mate.book.dump())) == {**before, "paused": True}
 
 
