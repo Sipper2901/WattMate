@@ -138,13 +138,27 @@ const flowMonths = (app, one) => {
   const open = (app.openFlows || new Set()).has(one.id);
   return rows && `<div class="acts"><button class="btn" data-act="flow-months" data-id="${esc(one.id)}" aria-expanded="${open}">📅 ${app.t("m_title")}</button></div>${open ? rows : ""}`;
 };
+/** Varmen mod vejret: ville I have brugt det samme, hvis det havde været lige så koldt? */
+const flowWeather = (app, one) => {
+  if (one.kind !== "heat" || !one.from) return "";
+  const w = one.weather;
+  if (!app.usage.outdoor) return app.admin && app.data.settings.outdoor !== "-" ? `<small>🌡️ ${app.t("v_none")}</small>` : "";
+  if (!w) return `<small>🌡️ ${app.t("v_wait")}</small>`;
+  if (w.warm) return `<small>🌡️ ${app.t("v_warm")}</small>`;
+  const n = Math.abs(w.percent);
+  const colder = w.temp_before - w.temp;
+  const year = w.since === "year";
+  const air = Math.abs(colder) < 0.3 ? app.t(year ? "v_same" : "v_same0") : app.t(`v_${colder > 0 ? "colder" : "milder"}${year ? "" : "0"}`, { n: app.num(Math.abs(colder), 1) });
+  const word = n < 5 ? "v_ok" : w.percent > 0 ? "v_more" : "v_less";
+  return `<div class="state ${word === "v_more" ? "no" : "yes"}">🌡️ ${app.t(word, { n })}</div><table class="bill"><tr><td>${app.t("v_used", { n: w.days })}</td><td><b>${amount(app, one, w.used)}</b></td></tr><tr><td>${app.t("v_expect")}</td><td>${amount(app, one, w.expect)}</td></tr>${year ? `<tr><td>${app.t("v_before")}</td><td>${amount(app, one, w.before)}</td></tr>` : ""}</table><small>${air} ${app.t("v_how")}</small>`;
+};
 const FLOW = { water: "💧", heat: "🔥" };
 
 const flow = (app, one, keys, leak) => `<div class="eat"><b>${FLOW[one.kind]} ${esc(one.name)}</b>${leak ? `<div class="state no">${app.t("leakText", { n: app.num(leak.litres, 0) })}</div>` : ""}${one.from ? `<table>${keys.map((key) => {
   const row = one.periods[key];
   const from = since(app, one, row);
   return `<tr><td>${app.t(NAMES[key])}${from ? `<br><small>${from}</small>` : ""}</td><td>${amount(app, one, row.kwh)}</td><td><b>${cost(app, row)}</b></td></tr>`;
-}).join("")}</table>${flowBill(app, one)}${flowMonths(app, one)}${one.price === null && one.known === null && app.admin ? `<small>${app.t(one.kind === "water" ? "w_noprice" : "f_noprice")}</small>` : ""}${one.source ? waterFrom(app, one.source.id, one.source.name) : ""}` : `<br><small>${app.t("u_nodata")}</small>`}</div>`;
+}).join("")}</table>${flowBill(app, one)}${flowWeather(app, one)}${flowMonths(app, one)}${one.price === null && one.known === null && app.admin ? `<small>${app.t(one.kind === "water" ? "w_noprice" : "f_noprice")}</small>` : ""}${one.source ? waterFrom(app, one.source.id, one.source.name) : ""}` : `<br><small>${app.t("u_nodata")}</small>`}</div>`;
 
 const flowsView = (app, { flows, other_flows: other, periods }) => {
   if (!flows.length && !(app.admin && other.length)) return "";
@@ -202,7 +216,7 @@ export const waterPrice = async (app, i, id, el) => {
 
 /** Målerne af vand og varme: navn, pris, og om der skal holdes øje om natten. */
 export const flowsForm = (app) => {
-  const { flows, other_flows: other } = app.usage;
+  const { flows, other_flows: other, thermometers, outdoor } = app.usage;
   const line = (f, i, on) => `<div class="flow"><label class="check"><input type="checkbox" name="f_show" value="${i}" ${on ? "checked" : ""}><span>${FLOW[f.kind]} ${esc(f.name)}<small>${esc(f.id)}</small></span></label>${on || f.price !== undefined ? `<div class="two"><label>${app.t("name")}<input name="f_name_${i}" value="${esc(f.name)}" maxlength="80"></label>
     <label>${app.t("f_price", { unit: f.unit })}<input name="f_price_${i}" inputmode="decimal" value="${f.price === null ? "" : esc(app.plain(f.price, 4))}" placeholder="${f.known === null ? "" : esc(app.plain(f.known, 4))}"></label>
     <label>${app.t("f_fee")}<input name="f_fee_${i}" inputmode="decimal" value="${f.fee ? esc(app.plain(f.fee, 2)) : ""}"></label>
@@ -211,6 +225,7 @@ export const flowsForm = (app) => {
   app.open(`${app.head(app.t("f_edit"))}<form>${flows.map((f, i) => line(f, i, f.show)).join("")}
     ${flows.length ? `<small>${app.t("f_hint")}</small>` : ""}
     ${other.length ? `<h3>${app.t("f_found")}</h3>${other.map((f, i) => line(f, flows.length + i, false)).join("")}` : `<p class="sub">${app.t("f_nomore")}</p>`}
+    ${flows.some((f) => f.kind === "heat") ? `<label>🌡️ ${app.t("v_sensor")}<select name="outdoor"><option value="-">${app.t("v_off")}</option>${thermometers.map((x) => `<option value="${esc(x.id)}" ${x.id === outdoor ? "selected" : ""}>${esc(x.name)}</option>`).join("")}${outdoor && !thermometers.some((x) => x.id === outdoor) ? `<option value="${esc(outdoor)}" selected>${esc(outdoor)}</option>` : ""}</select></label><small>${app.t("v_hint")}</small>` : ""}
     <p class="err" role="alert"></p><div class="acts"><button class="btn go">${app.t("save")}</button><button class="btn" type="button" data-act="close">${app.t("cancel")}</button></div></form>`);
   app.waterSource = flows.map((f) => f.source);
   app.waterFound = {};
@@ -223,7 +238,10 @@ export const flowsForm = (app) => {
     const [show, night, watch] = [data.getAll("f_show"), data.getAll("f_night"), data.getAll("f_watch")];
     const old = flows.map((f, i) => ({ id: f.id, kind: f.kind, name: data.get(`f_name_${i}`), price: data.get(`f_price_${i}`), fee: data.get(`f_fee_${i}`), budget: data.get(`f_budget_${i}`), drain: data.get(`f_drain_${i}`), source: app.waterSource[i], watch: watch.includes(String(i)), show: show.includes(String(i)), night: night.includes(String(i)) }));
     const added = other.filter((_, i) => show.includes(String(flows.length + i))).map((f) => ({ id: f.id, kind: f.kind, name: f.name, price: "", fee: "", watch: true, show: true, night: true }));
-    return save(app, { flows: [...old, ...added] });
+    // Er der ikke fundet en, skal den stadig kunne blive det, så det bliver ikke til "ingen"
+    const place = data.get("outdoor");
+    const outside = place === null || (place || "-") === (outdoor || "-") ? {} : { outdoor: place };
+    return save(app, { flows: [...old, ...added], ...outside });
   };
 };
 

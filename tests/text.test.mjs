@@ -13,7 +13,7 @@ test("alle tekster findes på begge sprog og bliver brugt", () => {
     assert.ok(pair.every(Boolean), key);
     const holes = (s) => (s.match(/\{\w+\}/g) || []).sort().join();
     assert.equal(holes(pair[0]), holes(pair[1]), key);
-    if (["cheap", "normal", "dear", "cardTitle", "own", "extra"].includes(key) || /^(p|b)_/.test(key)) continue; // prisniveau, batteriet og kortets opsætning
+    if (["cheap", "normal", "dear", "cardTitle", "own", "extra"].includes(key) || /^((p|b)_|v_(colder|milder))/.test(key)) continue; // prisniveau, batteriet og kortets opsætning
     if (!key.startsWith("e_")) assert.ok(code.includes(`"${key}"`), `${key} bruges ikke`);
   }
   for (const [, key] of code.matchAll(/(?:this|app)\.t\("(\w+)"/g)) assert.ok(TEXT[key], key);

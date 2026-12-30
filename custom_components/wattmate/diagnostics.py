@@ -36,7 +36,7 @@ ROWS = {
 # Kun om det er udfyldt, for selv tallene kan sige noget om, hvem man er
 HIDE = {
     "address", "addresses", "code", "kids", "latitude", "longitude", "number", "people",
-    "phone", "pills", "place", "plans", "serial", "tag", "token",
+    "phone", "pills", "place", "plans", "serial", "sitter", "tag", "token",
 }  # fmt: skip
 DOMAINS = {
     "ai_task", "binary_sensor", "button", "calendar", "camera", "climate", "device_tracker",

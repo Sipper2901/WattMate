@@ -80,6 +80,7 @@ ECO = re.compile(r"eco|øko")
 LABEL = {"dishwasher": 0.75, "washer": 0.6, "dryer": 1.6}  # kWh på Eco i tallene herover
 PERIODS = ("today", "day", "week", "month", "quarter", "half", "year")
 EACH = PERIODS
+MINE = re.compile(r"^sensor\.[a-z0-9_]{1,200}\Z")
 STATISTIC = re.compile(r"^[a-z0-9_]+[.:][a-z0-9_]+$")
 SETTINGS: dict[str, Any] = {
     "price": "", "tomorrow": "", "vat": 0.0, "extra": 0.0, "tariffs": [], "deal": None,
@@ -94,6 +95,7 @@ SETTINGS: dict[str, Any] = {
     "flows": [],  # vand og varme: {"id", "kind", "name", "show", "price", "fee", "night",
     # "watch", "drain", "source", "budget"}
     "green": "",  # hvad der er den bedste tid: "" = billigst, "mix" = begge dele, "green" = CO₂
+    "outdoor": "",  # temperaturen ude. "" = find den selv, "-" = ingen
     "grow": True,  # sig til, når der bliver brugt mere hele døgnet
     "free": True, "free_to": None,  # sig til, når prisen er under så meget. None = appens grænse
     "battery": None,  # husbatteriet: {"size", "power", "loss", "keep", "wear", "sensor"}
@@ -1040,6 +1042,11 @@ class Book:
             if house not in ("", "-") and not house.startswith("sensor."):
                 raise BookError("invalid")
             new["house"] = house
+        if "outdoor" in raw:
+            outside = _text(raw["outdoor"], 255)
+            if outside not in ("", "-") and not MINE.match(outside):
+                raise BookError("invalid")
+            new["outdoor"] = outside
         for name in ("price", "tomorrow"):
             if name in raw:
                 new[name] = _text(raw[name], 255)
