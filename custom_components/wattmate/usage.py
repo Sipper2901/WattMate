@@ -216,6 +216,25 @@ def bill(
     return out
 
 
+def months(
+    hours: Hours, prices: Mapping[float, float], fees: float, now: datetime
+) -> list[dict[str, Any]]:
+    """De hele måneder, der er tal for, det seneste år. Den ældste står først.
+
+    Kendes prisen ikke for mere end lidt af måneden, er der ingen penge på den."""
+    end, out = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0), []
+    for _ in range(12):
+        begin = (end - timedelta(days=1)).replace(day=1)
+        if min(hours, default=now.timestamp()) > begin.timestamp() + HOUR:
+            break
+        row = total(hours, prices, begin.timestamp(), end.timestamp())
+        known = row["cost"] is not None and row["missing"] <= row["kwh"] * 0.05
+        cost = round(row["cost"] + fees, 2) if known else None
+        out.append({"month": f"{begin:%Y-%m}", "kwh": row["kwh"], "cost": cost})
+        end = begin
+    return out[::-1]
+
+
 @callback
 def candidates(hass: HomeAssistant, used: Iterable[str]) -> list[dict[str, Any]]:
     """Målere, der kan tilføjes. best er det bedste valg for en enhed, der ikke er med endnu."""
@@ -445,7 +464,7 @@ class Usage:
         )
 
     async def hours(self, ids: Iterable[str], now: datetime) -> dict[str, Hours]:
-        """{måler: {time: kWh}} for det seneste år. En pris-sensor giver timens gennemsnit."""
+        """{måler: {time: kWh}} for 12-13 måneder. En pris-sensor giver timens gennemsnit."""
         ids = {i for i in ids if i}
         if not ids or "recorder" not in self.hass.config.components:
             return {}
@@ -453,7 +472,9 @@ class Usage:
         async with self._lock:
             if self._day != now.date():  # én gang om dagen læses alt, så rettelser kommer med
                 self._day, self._hours = now.date(), {}
-            begin = starts(now)["year"] // HOUR * HOUR
+            # Fra den 1., så den samme måned sidste år er hel
+            year = datetime.fromtimestamp(starts(now)["year"], now.tzinfo).replace(day=1, hour=0)
+            begin = year.timestamp() // HOUR * HOUR
             new = ids - self._hours.keys()
             for group, start in ((new, begin), (ids - new, this_hour - 3 * HOUR)):
                 if not group:
@@ -544,6 +565,7 @@ async def overview(
     return {
         "house": summary(whole, prices, now) if grid else None,
         "bill": bill(whole, prices, fees, now),
+        "months": months(whole, prices, fees, now),
         "hidden": hidden(
             whole,
             ((r["name"], found.get(r["id"], {})) for r in rows if r["show"]),

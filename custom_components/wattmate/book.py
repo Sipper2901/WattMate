@@ -84,6 +84,7 @@ SETTINGS: dict[str, Any] = {
     "phones": [], "morning": None, "house": "", "voice": True,
     "solar": True, "sell": 0.0, "base": 300.0,  # egen sol, og hvad huset altid bruger i watt
     "fees": 0.0,  # faste beløb pr. måned ud over elaftalens, fx netselskabets abonnement
+    "budget": 0.0,  # så meget må strømmen koste om måneden, før der bliver sagt til
     "limit": 0.0,  # så mange kW må der højst bruges på én gang
     "cheap_to": None, "dear_from": None,  # egne grænser i kr. pr. kWh. None = efter dagen
     "meters": [],  # enheder på siden med forbrug: {"id", "name", "show"}
@@ -328,6 +329,8 @@ class Book:
                 self._save(run, 1)
         self.free = str(data.get("free") or "")  # slutningen af den, der er sagt til om
         self.big = str(data.get("big") or "")  # dagen, der sidst er sagt til om et stort forbrug
+        # Regningen, der sidst er sagt til om: måneden, og om det var et skøn ("2026-12 about")
+        self.over = str(data.get("over") or "")
         self.levels: dict[str, float] = {}  # bilens batteri lige nu i procent. Gemmes ikke
         for key, machine in self.machines.items():
             for name, empty in (
@@ -370,6 +373,7 @@ class Book:
             "leaks": self.leaks,
             "free": self.free,
             "big": self.big,
+            "over": self.over,
         }
 
     # --- backup ----------------------------------------------------------------------------
@@ -846,6 +850,23 @@ class Book:
         """Det er i orden. Fra nu af er det nye forbrug det normale."""
         self.machine(key).update(odd=None, calm=_iso(now))
 
+    def too_much(self, bill: Mapping[str, Any] | None) -> tuple[str, float] | None:
+        """("over" eller "about", beløbet), når regningen er for høj. Kun nyt bliver sagt.
+
+        Et skøn siges én gang om måneden, og én gang til, når pengene er brugt."""
+        budget = self.settings["budget"]
+        if not budget or not bill:
+            return None
+        spent = (bill["now"]["cost"] or 0) + bill["fees"]
+        kind, cost = "over", spent
+        if spent <= budget:
+            kind, cost = "about", (bill["about"] or {"sum": 0})["sum"]
+        told = [f"{bill['month']} over", f"{bill['month']} {kind}"]
+        if cost <= budget or self.over in told:
+            return None
+        self.over = told[1]
+        return kind, cost
+
     def leak(self, key: str, litres: float, today: date) -> bool:
         """Vand, der løb hele natten, eller 0. Skal det siges? Bliver det ved, så hver uge."""
         if not litres:
@@ -982,9 +1003,12 @@ class Book:
         for name in ("voice", "solar", "free"):
             if name in raw:
                 new[name] = raw[name] is True
-        for name, top in (("sell", 100), ("base", 20_000), ("limit", 100), ("fees", 10_000)):
+        tops = {"sell": 100, "base": 20_000, "limit": 100, "fees": 10_000, "budget": 100_000}
+        for name, top in tops.items():
             if name in raw:
                 new[name] = _number(raw[name], 0, top) or 0.0
+        if new["budget"] != self.settings["budget"]:
+            self.over = ""  # en ny grænse er en ny besked værd
         if "battery" in raw:
             new["battery"] = _battery(raw["battery"])
         for name in ("cheap_to", "dear_from", "free_to"):

@@ -9,6 +9,9 @@ export const USAGE_CSS = `
 .eat { padding: 14px; margin-bottom: 8px; border-radius: 16px; border: 1px solid var(--line); background: var(--card); overflow-wrap: anywhere; }
 .eat table { width: 100%; margin-top: 6px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .eat td { padding: 6px 0; border-top: 1px solid var(--line); text-align: right; } .eat td:first-child { text-align: left; }
+.months > div { display: grid; grid-template-columns: 4.6em 1fr 6.6em; gap: 10px; align-items: center; padding: 5px 0; font-variant-numeric: tabular-nums; }
+.months i { display: block; } .months i b { display: block; height: 14px; border-radius: 0 4px 4px 0; background: var(--wm); }
+.months .about i b { opacity: 0.45; } .months span:last-child { text-align: right; } .months small { display: block; }
 .flow { padding: 8px 0; border-bottom: 1px solid var(--line); } .flow small { display: block; overflow-wrap: anywhere; }
 .meter { display: grid; grid-template-columns: 22px 1fr; gap: 12px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .meter > input[type=checkbox] { width: 22px; height: 22px; margin: 0; } .meter label { margin: 0; } .meter small { display: block; overflow-wrap: anywhere; }
@@ -42,10 +45,33 @@ const bill = (app, row) => {
     last ? tile("b_last", app.money(last.sum), last.kwh) : "",
   ].join("");
   const { settings, solar } = app.data;
+  const high = settings.budget && (about ? Math.max(about.sum, (now.cost || 0) + fees) : (now.cost || 0) + fees) > settings.budget;
   const known = settings.price === "stromligning" && settings.deal;
-  return `<h2>${app.t("b_title", { month })}</h2><div class="used">${tiles}</div>
+  return `<h2>${app.t("b_title", { month })}</h2><div class="used">${tiles}</div>${settings.budget ? `<div class="state ${high ? "no" : ""}">${high ? "⚠️" : "✓"} ${app.t(high ? "bu_high" : "bu_ok", { cost: app.money(settings.budget) })}</div>` : ""}
     <p class="sub">${fees ? app.t("b_fees", { cost: app.money(fees) }) : app.t("b_nofees")}${solar ? ` ${app.t("b_sold")}` : ""}</p>
     ${app.admin && known ? `<div class="acts"><button class="btn" data-act="deals">⚖️ ${app.t("c_title")}</button></div>` : ""}`;
+};
+
+/** Måned for måned. Tallene står på hver linje, så søjlen er kun til at se forskellen med. */
+const monthsView = (app, { months, bill: now }) => {
+  const about = now && now.about;
+  const rows = [...months, ...(about ? [{ month: now.month, kwh: about.kwh, cost: about.sum, about: true }] : [])];
+  if (rows.length < 2) return "";
+  const money = rows.every((r) => r.cost !== null);
+  const size = (r) => (money ? r.cost : r.kwh);
+  const top = Math.max(...rows.map(size), 0.001);
+  const long = (m) => new Date(`${m}-15T12:00:00`).toLocaleDateString(app._hass.language || "en", { month: "long", year: "numeric" });
+  const name = (m) => new Date(`${m}-15T12:00:00`).toLocaleDateString(app._hass.language || "en", { month: "short", year: "2-digit" });
+  const last = rows.at(-1);
+  const [year, month] = last.month.split("-");
+  const against = [rows.at(-2), rows.find((r) => r.month === `${year - 1}-${month}`)].filter((r, i, all) => r && all.indexOf(r) === i && size(r) > 0);
+  const lines = against.map((r) => {
+    const diff = Math.round((size(last) / size(r) - 1) * 100);
+    const key = diff ? (diff > 0 ? "m_more" : "m_less") : "m_same";
+    return `${diff > 0 ? "📈" : diff ? "📉" : "➖"} ${app.t(`${last.about ? "m_will" : "m_was"}`, { month: long(last.month), diff: app.t(key, { n: Math.abs(diff) }), other: long(r.month) })}`;
+  });
+  return `<h2>${app.t("m_title")}</h2><div class="eat"><div class="months">${rows.map((r) => `<div class="${r.about ? "about" : ""}"><span>${esc(name(r.month))}</span><i><b style="width:${Math.max(0, (size(r) / top) * 100).toFixed(1)}%"></b></i><span><b>${r.about ? "≈ " : ""}${cost(app, r)}</b><small>${kwh(app, r.kwh)}</small></span></div>`).join("")}</div>
+    <p>${lines.join("<br>")}</p><small>${app.t(money ? "m_hint" : "m_nomoney")}${about ? ` ${app.t("m_about")}` : ""}</small></div>`;
 };
 
 /** Ens elaftale mod de billigste. Der kan ikke skiftes herfra, for det sker hos elselskabet. */
@@ -192,7 +218,7 @@ export const usageView = (app) => {
   if (!data) return `<div class="empty">${app.t(app.usageFailed ? "e_failed" : "loading")}</div>`;
   const rows = data.meters.filter((m) => m.show);
   const button = (key, icon, act, go = "") => (app.admin ? `<button class="btn ${go}" data-act="${act}">${icon} ${app.t(key)}</button>` : "");
-  return `${bill(app, data.bill)}${data.periods.house.length ? `<h2>${app.t("u_house")}</h2>${house(app, data)}` : ""}
+  return `${bill(app, data.bill)}${monthsView(app, data)}${data.periods.house.length ? `<h2>${app.t("u_house")}</h2>${house(app, data)}` : ""}
     ${data.periods.each.length ? `<h2>${app.t("u_each")}</h2>${rows.map((m) => meter(app, m, data.periods.each)).join("") || `<div class="empty">${app.t("u_none")}</div>`}` : ""}
     <div class="acts">${button("u_add", "＋", "usage-add", "go")}${button("u_choose", "⚙️", "usage-choose")}</div>${hiddenView(app, data.hidden)}${flowsView(app, data)}`;
 };

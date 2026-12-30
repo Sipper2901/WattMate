@@ -28,6 +28,8 @@
 - ⭐ **Dit favoritprogram** bliver altid brugt. *Se alle programmer* viser tid, strøm og pris for hvert program.
 - 🔎 **Skøn efter din egen model.** Home Connect melder modelnummeret, og WattMate finder selv producentens EU-datablad (Bosch, Siemens, Neff og Gaggenau). Eco er databladets tal, og de andre programmer er skøn ud fra det. For andre mærker kan du skrive tallet fra energimærket.
 - 🧾 **Brugt strøm i kWh og kroner** for hele huset og hver enhed med en måler: i dag, 24 timer, 7 og 30 dage, 3, 6 og 12 måneder. Vælg selv, hvad der vises. Det, du slår fra, bliver stadig talt med.
+- 📅 **Måned for måned.** Se, hvad hver måned har kostet det seneste år, og hvor meget dyrere eller billigere denne måned bliver.
+- 🚨 **Besked, når regningen bliver for høj.** Skriv under tandhjulet, hvad strømmen højst må koste om måneden. Så får du besked, når måneden ser ud til at ende over det.
 - 💧 **Vand og varme** i de samme perioder. Vælg jeres måler af vand, fjernvarme eller gas under *Forbrug*, og skriv prisen pr. m³ eller kWh og det faste beløb om året. Så ser du måneden indtil nu, et skøn for hele måneden og sidste måned. Måler Home Assistants energi-overblik det allerede, kommer det med af sig selv.
 - 🔎 **Vandprisen fundet for dig.** Tryk *Find vandprisen hjemme*, eller skriv en adresse i Danmark. WattMate finder jeres vandværk, prisen og det faste beløb, tjekker den hver uge og siger til, når den ændrer sig. Spildevand er ikke med, så skriv det beløb fra regningen.
 - 📈 **Usædvanligt stort forbrug.** Bruger I pludselig langt mere vand eller varme end normalt, får du besked næste morgen.

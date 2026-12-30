@@ -28,6 +28,8 @@
 - ⭐ **Your favourite programme** is always used. *See all programmes* shows time, power and cost for each one.
 - 🔎 **Estimates for your own model.** Home Connect reports the model number, and WattMate finds the maker's EU datasheet by itself (Bosch, Siemens, Neff and Gaggenau). Eco is the datasheet's figure, and the other programmes are estimates based on it. For other brands you can enter the number from the energy label.
 - 🧾 **Power used in kWh and money** for the whole house and every device with a meter: today, 24 hours, 7 and 30 days, 3, 6 and 12 months. Choose what to show. What you turn off is still counted.
+- 📅 **Month by month.** See what each month has cost over the past year, and how much more or less this month will be.
+- 🚨 **A message when the bill gets too high.** Enter the most your electricity may cost per month under the cogwheel. You're told when the month looks like ending above it.
 - 💧 **Water and heating** over the same periods. Choose your meter for water, district heating or gas under *Usage*, and enter the price per m³ or kWh and the fixed fee per year. You then see the month so far, an estimate for the whole month, and last month. If Home Assistant's energy dashboard already measures it, it is included by itself.
 - 🔎 **The water price found for you.** Tap *Find the water price at home*, or enter an address in Denmark. WattMate finds your waterworks, the price and the fixed fee, checks it every week and tells you when it changes. Wastewater isn't included, so enter that amount from your bill.
 - 📈 **Unusually high usage.** If you suddenly use far more water or heating than normal, you're told the next morning.
