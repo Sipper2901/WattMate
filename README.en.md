@@ -22,6 +22,8 @@
 - 📟 **You choose what has a meter.** WattMate then sees when the machine runs and learns its real use.
 - ☀️ **Your own sun first.** If you have solar panels in Home Assistant's energy dashboard, their power is counted in, so machines run while it is there.
 - 🚗 **The electric car.** Choose the sensor with the car's battery, and only what is missing is charged, in the cheapest hours. If Home Assistant controls the charger, it stops at your target.
+- 🗓️ **A charging plan for the electric car.** Enter when the car leaves each weekday, and WattMate turns the charger on and off by itself in the cheapest hours before then. You see the plan, the price and how full the car will be. Going somewhere else tomorrow? Tap **Next trip**. In a hurry? Tap **Charge now**. You are told if the car can't reach its target, or if it isn't plugged in in the evening.
+- 💰 **What does it cost?** See the price right now of a shower, a load of laundry, an hour with the oven and much more, with power, water and hot water, and when it is cheapest over the next 24 hours. Add the hot tub or the garden pump yourself.
 - 🔌 **Not everything at once.** Set a limit in kW, and the big machines wait for each other.
 - 🎙️ **Ask Assist:** *When should I do the laundry?*, *What's the electricity price?* or *Start the dishwasher when power is cheapest*.
 - ✏️ **Without a meter an estimate is used**, and you can change it. Tap *Started now* when you start the machine.
@@ -63,6 +65,8 @@ Tap ✨ at the top. The menu is the same in all seven apps and only shows what y
 - 📅 **The week ahead.** Bins, appointments, tasks, dinners, birthdays and warranties for the next seven days. Choose a phone to get it as one weekly message too.
 - ↩️ **Undo.** When you delete something, a button right afterwards puts it back.
 - 🚀 **Get started.** See what the app has found in your Home Assistant and set it up with one tap.
+- 🌙 **Good night.** The last things before bed: what is open or switched on, what happens tomorrow, and what needs to come out of the freezer.
+- 🩺 **Health check.** One tap shows whether all your apps are well and what you can do if something isn't. If an app can't save or fetch data for a day, you're told on the phone you choose.
 - 💾 **Backup of all apps.** One tap gives you one file with everything from all your Mate apps, including photos, receipts and 3D models. When you import it again, you first see what is in it and choose which apps to use it for. Passwords and keys are not included. Keep the file where only you can get to it.
 - 🗓️ **Automatic backup.** Switch it on, and a backup is saved every week in the folder `mates_backup` next to your configuration. The four newest are kept. Tap *Try* to see whether one works without changing anything. Download a copy to your computer now and then, because the folder is on the same disk.
 
@@ -107,6 +111,7 @@ If your sensor only has the raw price, enter VAT, fee and grid tariff under *VAT
 
 | Action | What it does |
 |---|---|
+| `wattmate.set_departure` | Says the electric car (`machine`) leaves `at` next time and is charged to `target` percent, or that it stays home on a `day`. Without them the weekly plan applies again |
 | `wattmate.get_best_time` | Answers with the cheapest start for a `machine`, or for a number of `hours` and `kwh`, optionally done by `ready` |
 | `wattmate.plan` | Plans a `machine` for the cheapest time. With `start_it` it is turned on |
 | `wattmate.start` | Starts a `machine` now, optionally with a `program` |

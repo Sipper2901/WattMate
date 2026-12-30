@@ -8,7 +8,7 @@ const root = new URL("../custom_components/wattmate/", import.meta.url);
 const read = (name) => fs.readFileSync(new URL(name, root), "utf8");
 
 test("alle tekster findes på begge sprog og bliver brugt", () => {
-  const code = ["wattmate", "price", "usage", "live"].map((f) => read(`frontend/${f}.js`)).join("");
+  const code = ["wattmate", "price", "usage", "live", "cost", "drive"].map((f) => read(`frontend/${f}.js`)).join("");
   for (const [key, pair] of Object.entries(TEXT)) {
     assert.equal(pair.length, 2, key);
     assert.ok(pair.every(Boolean), key);

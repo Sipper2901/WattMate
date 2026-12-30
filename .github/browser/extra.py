@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import os
 import re
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 IDENT = "0a3f5089-2a5b-32b8-e044-0003ba298018"
@@ -128,6 +129,79 @@ async def live(page: Any, house: Any, shot: Any) -> None:
     await page.locator("[data-act=tab][data-id=usage]").click()
 
 
+async def car(page: Any, house: Any, base: str, shot: Any) -> None:
+    """Elbilens ladeplan, næste tur, og hvad et bad koster."""
+    top = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
+    rows = [
+        {"t": (top + timedelta(hours=h)).isoformat(), "p": 1 + (h * 7) % 5 / 2} for h in range(40)
+    ]
+    pris = {"prices": rows, "unit_of_measurement": "kr/kWh", "friendly_name": "Elpris"}
+    level = {"unit_of_measurement": "%", "device_class": "battery"}
+    await house.post("/api/states/sensor.elpris", json={"state": "1", "attributes": pris})
+    await house.post("/api/states/sensor.bil", json={"state": "40", "attributes": level})
+    await house.post("/api/states/switch.lader", json={"state": "off"})
+    order = {"type": "wattmate/do", "action": "settings"}
+    await house.ask({**order, "data": {"settings": {"price": "sensor.elpris", "hot": ""}}})
+    await page.goto(f"{base}/wattmate", timeout=90000)
+    await page.locator("[data-act=new-machine]").first.click(timeout=60000)
+    await page.locator("[name=name]").fill("Bilen <b>")
+    await page.locator("[name=kind]").select_option("car")
+    await page.locator("[name=battery]").select_option("sensor.bil")
+    await page.locator("[name=size]").fill("60")
+    await page.locator("[name=power]").fill("11")
+    await page.locator("[name=target]").fill("80")
+    assert not await page.locator("#smart").is_visible()
+    await page.locator("details", has=page.locator("[name=starter]")).locator("summary").click()
+    await page.locator("[name=starter]").select_option("switch.lader")
+    await page.locator("[name=smart]").check()
+    for day in range(7):
+        await page.locator(f"[name=day_{day}]").fill("07:00")
+    await page.locator("#smart").scroll_into_view_if_needed()
+    await shot("watt-bil-uge")
+    await page.locator("dialog[open] button.go").click()
+    await page.locator("dialog[open]").wait_for(state="hidden")
+    trip = page.locator("[data-act=tour]")
+    await trip.click()
+    await page.locator("[name=at]").fill("09:30")
+    await page.locator("[name=target]").fill("100")
+    await shot("watt-bil-tur")
+    await page.locator("dialog[open] button.go").click()
+    await page.locator("dialog[open]").wait_for(state="hidden")
+    await page.get_by_text("40 % nu, lades til 100 %").wait_for()
+    await trip.scroll_into_view_if_needed()
+    await shot("watt-bil")
+    await trip.click()
+    await page.locator("[data-act=tour-off]").click()
+    await page.get_by_text("40 % nu, lades til 80 %").wait_for()
+
+    await page.locator("[data-act=cost]").click()
+    await page.locator(".price").first.wait_for()
+    more = page.locator("[data-act=cost-step][data-id=shower][data-n='1']")
+    await more.click()
+    await more.click()
+    await page.get_by_text("10 min", exact=True).wait_for()
+    await shot("watt-pris")
+    await page.locator("[data-act=cost-add]").click()
+    await page.locator("[name=name]").fill("Spabad <b>")
+    await page.locator("[name=k_watts]").fill("2000")
+    await page.locator("[name=k_minutes]").fill("90")
+    await page.locator("dialog[open] button.go").click()
+    await page.get_by_text("Spabad <b>").wait_for()
+    await page.locator("[data-act=cost-setup]").click()
+    await page.locator("[name=hot]").select_option("heat")
+    await page.locator("[name=hot_price]").fill("0,85")
+    await shot("watt-varmt")
+    await page.locator("dialog[open] button.go").click()
+    await page.locator("[data-act=cost-drop]").scroll_into_view_if_needed()
+    assert not await page.locator(".price").get_by_text("Uden at varme vandet.").count()
+    await shot("watt-pris-egne")
+    drop = page.locator("[data-act=cost-drop]")
+    await drop.click()
+    await drop.click()
+    await drop.wait_for(state="detached")
+    await page.locator("dialog[open] [data-act=close]").last.click()
+
+
 async def run(page: Any, house: Any, base: str) -> None:
     async def shot(name: str) -> None:
         if folder := os.environ.get("SHOTS"):
@@ -242,3 +316,4 @@ async def run(page: Any, house: Any, base: str) -> None:
         el._hass = find(document).find((x) => x.localName === "wattmate-panel")._hass;
         el.toast("x"); el.open("<p>x</p>");
     }""")
+    await car(page, house, base, shot)

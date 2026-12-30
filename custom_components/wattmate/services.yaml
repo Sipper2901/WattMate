@@ -50,3 +50,21 @@ start:
     program:
       selector:
         text:
+set_departure:
+  fields:
+    machine:
+      required: true
+      selector:
+        text:
+    at:
+      selector:
+        datetime:
+    day:
+      selector:
+        date:
+    target:
+      selector:
+        number:
+          min: 10
+          max: 100
+          unit_of_measurement: "%"

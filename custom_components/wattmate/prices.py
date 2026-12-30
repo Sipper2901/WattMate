@@ -141,7 +141,7 @@ class Prices:
             for row in rows.get(self.green, [self.day(when, zone), gas])
         )
 
-    def _pay(self, slot: datetime, price: float, kwh: float) -> float:
+    def pay(self, slot: datetime, price: float, kwh: float) -> float:
         """Prisen for strøm i ét kvarter. Den fra solen koster kun det, man ellers fik for den."""
         free = min(kwh, self.sun.get(slot, 0.0)) if self.sell < price else 0.0
         return free * self.sell + (kwh - free) * price
@@ -151,7 +151,7 @@ class Prices:
         price, quarter = self.at(when), max(watts, 1) / 4000
         if price is None or not self.sun:
             return price
-        return self._pay(floor(when), price, quarter) / quarter
+        return self.pay(floor(when), price, quarter) / quarter
 
     def free(self, start: datetime, shape: list[float]) -> float:
         """Hvor stor en del af strømmen der kommer fra ens egne solceller, fra 0 til 1."""
@@ -189,7 +189,7 @@ class Prices:
             price = self.at(middle)
             if price is None:
                 return None
-            total += self._pay(floor(middle), price, kwh) if self.sun else price * kwh
+            total += self.pay(floor(middle), price, kwh) if self.sun else price * kwh
         return total
 
     def day(self, when: datetime, zone: tzinfo) -> list[float]:

@@ -23,7 +23,20 @@ from homeassistant.helpers.event import async_track_state_change_event, async_tr
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from . import appliance, battery, bid, copies, danish, house, hub, mates, post, problems, water
+from . import (
+    appliance,
+    battery,
+    bid,
+    copies,
+    cost,
+    danish,
+    house,
+    hub,
+    mates,
+    post,
+    problems,
+    water,
+)
 from .book import AHEAD, APPLIANCE, Book, BookError, flat
 from .book import _number as number
 from .const import (
@@ -43,7 +56,18 @@ from .prices import QUARTER, Prices, floor, read
 from .sheet import LIKELY, MAKERS, clean, fetch
 from .speak import Speak
 from .undo import Undo
-from .usage import Usage, big_days, growing, house_day, house_hours, overview, running_water
+from .usage import (
+    SHOWN,
+    Usage,
+    big_days,
+    energy_flows,
+    growing,
+    house_day,
+    house_hours,
+    merge_flows,
+    overview,
+    running_water,
+)
 
 _LOGGER = logging.getLogger(__name__)
 NORDPOOL = "nordpool:"  # Home Assistants egen Nord Pool har ingen liste i sensoren
@@ -210,6 +234,28 @@ SAY = {
     "today_price": ("{cost} pr. kWh", "{cost} per kWh"),
     "full": ("{name} er ladet til {level} %", "{name} is charged to {level}%"),
     "full_text": ("Opladningen er stoppet.", "Charging has stopped."),
+    "car_short": ("{name} når ikke sit mål", "{name} won't reach its target"),
+    "car_short_text": (
+        "Den når ca. {level} % til {when}. WattMate lader den uden pause.",
+        "It will reach about {level}% by {when}. WattMate charges it without a break.",
+    ),
+    "car_short_kwh": (
+        "Den mangler ca. {kwh} kWh {when}. WattMate lader den uden pause.",
+        "It will be about {kwh} kWh short {when}. WattMate charges it without a break.",
+    ),
+    "car_plug": ("Husk at sætte {name} til laderen", "Remember to plug in {name}"),
+    "car_plug_text": (
+        "Den skal køre {when} og mangler ca. {kwh} kWh.",
+        "It leaves {when} and needs about {kwh} kWh.",
+    ),
+    "car_failed": ("Laderen svarer ikke", "The charger isn't answering"),
+    "car_failed_text": (
+        "{name} skulle lade nu, men laderen kunne ikke tændes. WattMate prøver igen.",
+        "{name} should be charging now, but the charger couldn't be turned on. "
+        "WattMate keeps trying.",
+    ),
+    "today_charge": ("{name} lader kl. {start}", "{name} charges at {start}"),
+    "at_day": ("{day} kl. {time}", "{day} at {time}"),
     "saved": ("Strøm på de billigste tider", "Power at the cheapest times"),
     "trip_off": ("Planer for {names} er stoppet", "Plans for {names} are stopped"),
     "trip_auto": ("Ingen maskiner starter af sig selv", "No machines start by themselves"),
@@ -279,6 +325,7 @@ SENTENCES = {
 }
 SILENT = 6  # så mange timer uden pris, før der bliver sagt noget
 LIMIT = 6.0  # kW, der bliver foreslået. Så venter to store maskiner på hinanden
+PLUG = 20  # klokken, hvor der ses efter, om bilen er sat til
 PARTY = 17  # gæster kommer tidligst til aftensmad
 
 # De samme som på skærmen. Andre maskiner får et lyn
@@ -341,6 +388,9 @@ class WattMate:
         self._doing = ""  # det, batteriet sidst blev bedt om
         self._usual: tuple[date, dict[int, float]] | None = None  # husets forbrug på en dag
         self._sheets: dict[str, datetime] = {}  # hvornår modellens datablad må søges igen
+        self._mute: set[str] = set()  # ladere, der er sagt til om, fordi de ikke svarer
+        self._ticked: datetime | None = None  # sidste gang, ladeplanen blev set efter
+        self._plugged: date | None = None  # den dag, der sidst er set efter bilens stik
         self._starting: set[str] = set()  # maskiner, der er ved at blive sat i gang
 
     async def load(self) -> None:
@@ -348,6 +398,7 @@ class WattMate:
         self.watch()
         self.read_prices()
         self.read_levels()
+        self.plan_cars()
         self.speak.listen()
         self.entry.async_on_unload(self.speak.stop)
         problems.Problems(self.hass, self.entry, self.problems)
@@ -468,6 +519,8 @@ class WattMate:
             except BookError:  # den lader stadig, så prøv igen, næste gang batteriet melder sig
                 machine["charging"] = True
                 return
+            if machine["drive"]:
+                self.book.charging(key, False, self.prices, self.now, self.zone)
             text = self.say("full_text")
         else:
             text = "WattMate"
@@ -561,6 +614,7 @@ class WattMate:
         self.watch()
         self.read_prices()
         self.read_levels()
+        self.plan_cars()
         self.plan_battery()
         self.speak.listen()
         await self.store.async_save(self.book.dump())
@@ -614,6 +668,7 @@ class WattMate:
                 "WattMate",
                 f"/{PANEL_URL}",
                 today=self.for_today,
+                night=self.for_night,
                 counts=self.counts,
                 best=self.best,
                 setup=self.setup,
@@ -633,6 +688,15 @@ class WattMate:
     @callback
     def _mates(self) -> None:
         async_dispatcher_send(self.hass, SIGNAL)
+
+    def for_night(self) -> list[dict[str, Any]]:
+        """Maskinerne, der er planlagt til i nat, så man kan nå at fylde dem."""
+        return [
+            {"icon": r["icon"], "text": r["text"],
+             "note": f"{datetime.fromisoformat(r['when']).astimezone(self.zone):%H:%M}"}
+            for r in self.for_today()
+            if r.get("when")
+        ]  # fmt: skip
 
     def for_today(self) -> list[dict[str, Any]]:
         now, rows = self.now, []
@@ -654,6 +718,14 @@ class WattMate:
             if machine["run"] or self.runs(machine):
                 text = self.say("today_run", name=machine["name"])
                 rows.append({**row, "text": text, "level": "running"})
+            elif found := self.book.charges.get(key):
+                if found["parts"] and not self.book.paused:
+                    start = found["parts"][0]["start"]
+                    if start < midnight + timedelta(hours=6):
+                        clock = f"{start.astimezone(self.zone):%H:%M}"
+                        text = self.say("today_charge", name=machine["name"], start=clock)
+                        rows.append({**row, "text": text, "level": "today",
+                                     "when": start.isoformat()})  # fmt: skip
             elif plan := machine["plan"]:
                 if datetime.fromisoformat(plan["start"]) < midnight + timedelta(hours=6):
                     say = "today_plan" if plan["auto"] else "today_tell"
@@ -842,8 +914,10 @@ class WattMate:
 
     def _when(self, at: datetime) -> str:
         local, now = at.astimezone(self.zone), self.now.astimezone(self.zone)
-        key = "at_today" if local.date() == now.date() else "at_tomorrow"
-        return self.say(key, time=f"{local:%H:%M}")
+        ahead, clock = (local.date() - now.date()).days, f"{local:%H:%M}"
+        if ahead > 1:
+            return self.say("at_day", day=f"{local.day}/{local.month}", time=clock)
+        return self.say("at_tomorrow" if ahead else "at_today", time=clock)
 
     async def spoken(self, what: str, slots: dict[str, str]) -> str:
         if what == "price":
@@ -1508,6 +1582,185 @@ class WattMate:
             data = {"do": self._doing, "level": self.battery["level"]}
             self.hass.bus.async_fire(EVENT_BATTERY, data)
 
+    # --- elbilen ---------------------------------------------------------------------------
+
+    @callback
+    def plan_cars(self) -> None:
+        for key in list(self.book.machines):
+            self.book.charge(key, self.prices, self.now, self.zone)
+        self.book.charges = {k: v for k, v in self.book.charges.items() if k in self.book.machines}
+
+    def _in(self, machine: dict[str, Any]) -> bool | None:
+        """Sidder stikket i bilen? None = der er ikke valgt noget, der ved det."""
+        state = self.hass.states.get(machine["trigger"]) if machine["trigger"] else None
+        if state is None or state.domain in ("button", "input_button"):
+            return None
+        return {"on": True, "off": False}.get(state.state)
+
+    async def _cars(self, local: datetime) -> None:
+        """Tænd og sluk laderne, som planen siger. Der bliver kun gjort noget, når planen skifter,
+        så man altid selv kan tænde eller slukke imens."""
+        now, gone = self.now, self.now - (self._ticked or self.now)
+        self._ticked = now
+        if gone <= timedelta(minutes=10):  # ellers har Home Assistant været væk
+            for key in self.book.machines:
+                self.book.charged(key, gone)
+        self.plan_cars()
+        save = False
+        for key in list(self.book.machines):
+            if (machine := self.book.machines.get(key)) is None or not machine["drive"]:
+                continue
+            found, state = self.book.charges.get(key), machine["drive"]
+            if found is None:  # ladeplanen er slået fra, eller der er ikke flere ture
+                if state["on"] and machine["smart"] and not await self._charger(key, False):
+                    continue
+                machine["drive"], save = None, True
+                continue
+            unplugged = self._in(machine) is False
+            on = found["now"] and not unplugged and not self.book.paused
+            if on != state["on"]:
+                save |= await self._charger(key, on)
+            if found["short"] > 0.5 and not state["told"] and not unplugged:
+                state = machine["drive"] or state
+                state["told"] = save = True
+                await self._short(key, found)
+        if self._plugged != local.date() and PLUG <= local.hour < PLUG + 2:
+            self._plugged = local.date()
+            await self._unplugged(local)
+        if save:
+            await self.changed()
+        elif self.book.charges and local.minute % 5 == 0:
+            self.tell()
+
+    async def _charger(self, key: str, on: bool) -> bool:
+        """Tænd eller sluk. Svarer med, om det lykkedes. Ellers prøves der igen om et minut."""
+        machine = self.book.machine(key)
+        entity = machine["starter"]
+        state = self.hass.states.get(entity)
+        try:
+            if state is None or state.state == "unavailable":
+                raise BookError("offline")
+            action = "turn_on" if on else "turn_off"
+            await self._call(entity.split(".")[0], action, {"entity_id": entity})
+        except BookError:
+            if on and key not in self._mute:
+                self._mute.add(key)
+                text = self.say("car_failed_text", name=machine["name"])
+                await self._push(self.say("car_failed"), text, f"wattmate-{key}")
+            return False
+        self._mute.discard(key)
+        if key not in self.book.machines:
+            return False
+        self.book.charging(key, on, self.prices, self.now, self.zone)
+        return True
+
+    async def _short(self, key: str, found: dict[str, Any]) -> None:
+        """Bilen kan ikke nå det hele, før den skal køre."""
+        machine, when = self.book.machine(key), self._when(found["until"])
+        row = self.book.charge_view(key)
+        if row and row["reach"] is not None:
+            text = self.say("car_short_text", level=row["reach"], when=when)
+        else:
+            text = self.say("car_short_kwh", kwh=self.number(found["short"], 0), when=when)
+        title = self.say("car_short", name=machine["name"])
+        await self._push(title, text, f"wattmate-short-{key}")
+
+    async def _unplugged(self, local: datetime) -> None:
+        """Står bilen uden stik om aftenen, og skal den køre i morgen, så sig det."""
+        if self.book.paused:
+            return
+        for key, found in list(self.book.charges.items()):
+            machine = self.book.machines.get(key)
+            soon = found["until"] - self.now < timedelta(hours=16)
+            if machine is None or not soon or found["kwh"] < 1 or self._in(machine) is not False:
+                continue
+            title = self.say("car_plug", name=machine["name"])
+            kwh = self.number(found["kwh"], 0)
+            text = self.say("car_plug_text", when=self._when(found["until"]), kwh=kwh)
+            await self._push(title, text, f"wattmate-plug-{key}")
+
+    async def rush(self, key: str, on: bool) -> None:
+        """Lad nu, uanset prisen, til bilen er fuld, eller følg planen igen."""
+        machine = self.book.machine(key)
+        if not machine["drive"] or key not in self.book.charges:
+            raise BookError("nodrive")
+        machine["drive"]["rush"] = on
+        await self._cars_now()
+
+    async def tour(self, key: str, data: dict[str, Any]) -> None:
+        """Næste tur er anderledes end ugeplanen."""
+        self.book.set_tour(key, data, self.now, self.zone)
+        if state := self.book.machine(key)["drive"]:
+            state["told"] = False
+        await self._cars_now()
+
+    async def _cars_now(self) -> None:
+        """Vent ikke på det næste minut, når nogen lige har trykket."""
+        await self._cars(self.now.astimezone(self.zone))
+        await self.changed()
+
+    # --- hvad koster det? ------------------------------------------------------------------
+
+    async def costs(self, amounts: dict[str, Any]) -> dict[str, Any]:
+        """Prisen nu og på den billigste tid det næste døgn, for alt på listen."""
+        settings, now = self.book.settings, self.now
+        flows = merge_flows(settings["flows"], await energy_flows(self.hass))
+        water = heat = None
+        for flow in flows:
+            price = flow["known"] if flow["price"] is None else flow["price"]
+            if price is None:
+                continue
+            if flow["kind"] == "water" and water is None:
+                water = price + (flow["drain"] or 0)
+            state = self.hass.states.get(flow["id"])
+            unit = str(state.attributes.get("unit_of_measurement")) if state else ""
+            if flow["kind"] == "heat" and heat is None and SHOWN.get(unit, ("",))[0] == "kWh":
+                heat = price  # en m³ gas og en m³ fjernvarme giver ikke det samme
+        heat = heat if settings["hot_price"] is None else settings["hot_price"]
+        way = settings["hot"]
+        if not way:
+            kinds = {m["kind"] for m in self.book.machines.values()}
+            way = "power" if "water" in kinds else "heat" if heat is not None else ""
+        room = self.book.beside("", self.prices, now)
+        until = now + timedelta(days=1)
+
+        def row(ident: str, used: cost.Use, mine: Any = None) -> dict[str, Any]:
+            shape = flat(used.hours, used.kwh + cost.warm(used.heat, way))
+            if mine:
+                shape = mine
+            best = room.best(now, shape, self.zone, until=until)
+            out = cost.total(used, room.cost(now, shape), way, water, heat)
+            later = None
+            if best and out["lines"].get("power") is not None:
+                save = out["lines"]["power"] - best["cost"]
+                if save >= 0.05:
+                    later = {"start": best["start"].isoformat(),
+                             "sum": round(out["sum"] - save, 4)}  # fmt: skip
+            kwh = sum(shape) if used.kwh or used.heat else 0
+            return {"id": ident, **out, "later": later, "kwh": round(kwh, 3),
+                    "litres": round(used.litres, 1), "hours": round(used.hours, 2)}  # fmt: skip
+
+        rows, own = [], set()
+        for key, machine in self.book.machines.items():
+            if machine["kind"] not in ("washer", "dryer", "dishwasher", "oven"):
+                continue
+            own.add(machine["kind"])
+            usual = self.book.usual(key)
+            litres = cost.OWN.get(machine["kind"], 0.0)
+            used = cost.Use(usual["hours"], usual["kwh"], litres, 0.0)
+            rows.append({**row(key, used, usual["shape"]), "name": machine["name"],
+                         "kind": machine["kind"], "measured": bool(usual["measured"])})  # fmt: skip
+        for key, thing in cost.THINGS.items():
+            if key in own:
+                continue
+            amount = number(amounts.get(key), 0, thing.top)
+            amount = thing.usual if not amount else amount
+            rows.append({**row(key, cost.use(key, amount)), "unit": thing.unit, "amount": amount,
+                         "top": thing.top, "usual": thing.usual})  # fmt: skip
+        for thing in settings["things"]:
+            rows.append({**row(thing["id"], cost.own(thing)), "name": thing["name"], "own": True})
+        return {"rows": rows, "way": way, "water": water is not None, "heat": heat}
+
     async def _silent(self, local: datetime) -> None:
         """Sig det én gang, når priserne er blevet væk. Ellers venter maskinerne forgæves."""
         if not self.book.settings["price"] or self.prices.at(self.now) is not None:
@@ -1690,7 +1943,7 @@ class WattMate:
     async def _automatic(self, key: str) -> None:
         """Maskinen er fyldt og klar: vælg selv det billigste tidspunkt."""
         machine = self.book.machines.get(key)
-        if machine is None or machine["plan"] or self.book.paused:
+        if machine is None or machine["plan"] or self.book.paused or machine["smart"]:
             return
         now = self.control(machine)
         if now["state"] in appliance.BUSY:
@@ -1766,6 +2019,7 @@ class WattMate:
         await self._water(local)
         await self._bill(local)
         await self._battery(local)
+        await self._cars(local)
         if local.minute == 13:  # Home Assistant har gjort den sidste time op
             await self._left(local)
         if local.minute % 15 == 1:  # lige efter nye priser
