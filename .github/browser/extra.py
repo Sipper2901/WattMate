@@ -5,6 +5,7 @@ Der bliver ikke spurgt på nettet: svaret er det, Vandrapport.dk giver for et r�
 from __future__ import annotations
 
 import os
+import re
 from typing import Any
 
 IDENT = "0a3f5089-2a5b-32b8-e044-0003ba298018"
@@ -54,6 +55,72 @@ HEAT = """([months, bill]) => {
   app.usage.flows = [{ ...one, ...heat, months, bill }];
   app.draw();
 }"""
+
+
+BID = """([deals, bid]) => {
+  const seek = (root) => root.querySelector("wattmate-panel") || [...root.querySelectorAll("*")]
+    .map((x) => x.shadowRoot && seek(x.shadowRoot)).find(Boolean);
+  const app = seek(document), real = app.constructor.prototype.do;
+  app.asked = [];
+  app.do = async function (action, data) {
+    if (action === "bid") app.asked.push(data.bid);
+    return action === "compare" ? deals : action === "bid" ? bid : real.call(this, action, data);
+  };
+  app.open('<button data-act="deals">x</button>');
+}"""
+
+
+async def offer(page: Any, shot: Any) -> None:
+    """Et tilbud på en elaftale. Der bliver heller ikke spurgt på nettet her."""
+    mine = {"surcharge": 0.1, "monthly": 29, "cost": 64}
+    other = {**mine, "firm": "Vind <b>", "name": "A", "cost": 40, "id": "a"}
+    deals = {"kwh": 350, "guess": False, "fixed": False, "mine": mine, "near": [], "best": [other]}
+    months = [{"month": f"2026-{n}", "kwh": 350, "mine": 700 + n, "offer": 705} for n in (10, 11)]
+    bid = {"kwh": 700, "mine": 1421, "offer": 1410, "days": 61, "months": months, "guess": True}
+    await page.evaluate(BID, [deals, bid])
+    await page.locator("[data-act=deals]").last.click()
+    await page.locator("dialog[open] [name=price]").fill("79,5")
+    await page.locator("dialog[open] button.go").click()
+    await page.locator("#bid", has_text=re.compile(r"11[^0-9].*billigere")).wait_for()
+    assert await page.locator("#bid tr").count() == 3
+    await shot("tilbud")
+    await page.locator("dialog[open] [data-act=close]").last.click()
+
+
+LIVE = """([rows, states]) => {
+  const seek = (root) => root.querySelector("wattmate-panel") || [...root.querySelectorAll("*")]
+    .map((x) => x.shadowRoot && seek(x.shadowRoot)).find(Boolean);
+  const app = seek(document);
+  const set = (more) => Object.entries(more).map(([id, state]) =>
+    [id, { entity_id: id, state, attributes: { unit_of_measurement: "W" } }]);
+  app.liveData = { rows };
+  app.liveAt = Date.now();
+  app.hass = { ...app._hass, states: { ...app._hass.states, ...Object.fromEntries(set(states)) } };
+  app.draw();
+}"""
+
+
+async def live(page: Any, house: Any, shot: Any) -> None:
+    """Hvad enhederne bruger lige nu. Det, der bruger mest, står øverst, og tallene skifter."""
+    await page.locator("[data-act=tab][data-id=live]").click()
+    await page.locator("main .live, main .empty p").first.wait_for()
+    names = {"sensor.t_tv": "TV", "sensor.t_ovn": "Ovn <b>", "sensor.t_lampe": "Lampe"}
+    rows = [{"id": k, "name": n, "room": "Stue", "show": True} for k, n in names.items()]
+    await page.evaluate(LIVE, [rows, {"sensor.t_tv": "85.5", "sensor.t_ovn": "2100"}])
+    first = page.locator(".live [data-id='sensor.t_ovn']")
+    await first.get_by_text("2.100 W").wait_for()
+    assert await first.evaluate("el => el.style.order") == "0"
+    assert await page.locator(".live [data-id]:visible").count() == 2
+    await page.locator("[data-act=live-off]").click()
+    assert await page.locator(".live [data-id]:visible").count() == 3
+    await shot("live")
+    await page.locator("[data-act=live-choose]").click()
+    await page.locator("dialog[open] [name=show]").nth(2).uncheck()
+    await page.locator("dialog[open] button.go").click()
+    await page.locator("dialog[open]").wait_for(state="hidden")
+    ask = {"type": "wattmate/do", "action": "settings", "data": {"settings": {"live": []}}}
+    await house.ask(ask)
+    await page.locator("[data-act=tab][data-id=usage]").click()
 
 
 async def run(page: Any, house: Any, base: str) -> None:
@@ -130,6 +197,11 @@ async def run(page: Any, house: Any, base: str) -> None:
     await shot("varme")
     await page.locator("[data-act=flows]").click()
     assert await page.locator("[name=outdoor]").input_value() == "sensor.ude"
+    await page.goto(f"{base}/wattmate", timeout=90000)
+    await page.locator("[data-act=tab][data-id=usage]").click(timeout=60000)
+
+    await live(page, house, shot)
+    await offer(page, shot)
     await page.goto(f"{base}/wattmate", timeout=90000)
     await page.locator("[data-act=tab][data-id=usage]").click(timeout=60000)
 

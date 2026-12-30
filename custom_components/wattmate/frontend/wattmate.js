@@ -3,6 +3,7 @@ import { dress, follow, lookCss, lookOf, lookTitle, on, openLook, wear } from ".
 import { hubTitle, offerUndo, openHub } from "./hub.js";
 import { DESIGNS, LEVELS, PRICE_CSS, SHADES, daysView, priceView } from "./price.js";
 import { BEST, KINDS, TEXT, say } from "./text.js";
+import { LIVE_CSS, liveForm, liveNumbers, liveView } from "./live.js";
 import { USAGE_CSS, compareForm, flowsForm, usageAdd, usageForm, usageView, waterAddress, waterPrice } from "./usage.js";
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -145,7 +146,7 @@ class Base extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
-    this.shadowRoot.innerHTML = `<style>${CSS}${PRICE_CSS}${USAGE_CSS}${lookCss("--wm")}</style><div id="main"></div><dialog></dialog><div id="toast" role="status" popover="manual"></div>`;
+    this.shadowRoot.innerHTML = `<style>${CSS}${PRICE_CSS}${USAGE_CSS}${LIVE_CSS}${lookCss("--wm")}</style><div id="main"></div><dialog></dialog><div id="toast" role="status" popover="manual"></div>`;
     this.main = this.shadowRoot.getElementById("main");
     this.dialog = this.shadowRoot.querySelector("dialog");
     this.shadowRoot.addEventListener("click", (e) => {
@@ -194,7 +195,10 @@ class Base extends HTMLElement {
     this._hass = hass;
     if (first) this.connect();
     else if (moved) this.power();
+    this.liveTick();
   }
+
+  liveTick() {} // kun siden har målerne
 
   get hass() {
     return this._hass;
@@ -857,6 +861,27 @@ class WattMatePanel extends Base {
   usage = null; // brugt strøm, hentet når fanen bliver åbnet, og så hvert femte minut
   usageAt = 0;
 
+  liveData = null; // enheder med en måler. Tallene selv læses direkte fra Home Assistant
+  liveAt = 0;
+  liveOff = false; // vis også dem, der er slukket
+
+  async loadLive() {
+    this.liveAt = Date.now();
+    const found = await this.do("live");
+    this.liveFailed = !found;
+    if (found) this.liveData = found;
+    if (this.tab === "live") this.draw();
+  }
+
+  /** Målerne kan melde mange gange i sekundet. Én gang i sekundet er nok at se på. */
+  liveTick() {
+    if (this.tab !== "live" || this.soon) return;
+    this.soon = setTimeout(() => {
+      this.soon = null;
+      if (this.tab === "live" && this.isConnected) liveNumbers(this);
+    }, 1000);
+  }
+
   async loadUsage() {
     this.usageAt = Date.now();
     const found = await this.do("usage");
@@ -872,14 +897,16 @@ class WattMatePanel extends Base {
 
   draw() {
     if (!this._hass) return;
-    const body = !this.data ? `<div class="empty">${this.t(this.failed ? "off" : "loading")}</div>` : this.tab === "now" ? this.overview() : this.tab === "usage" ? usageView(this) : this.history();
+    const body = !this.data ? `<div class="empty">${this.t(this.failed ? "off" : "loading")}</div>` : this.tab === "now" ? this.overview() : this.tab === "usage" ? usageView(this) : this.tab === "live" ? liveView(this) : this.history();
     if (this.data && this.tab === "usage" && Date.now() - this.usageAt > 3e5) this.loadUsage();
+    if (this.data && this.tab === "live" && Date.now() - this.liveAt > 3e5) this.loadLive();
     this.main.innerHTML = `<div class="page"><header>
         <button data-act="menu" aria-label="${this.t("menu")}">☰</button><h1>⚡ WattMate</h1>
         <button data-act="hub" aria-label="${esc(hubTitle(this._hass))}" title="${esc(hubTitle(this._hass))}">✨</button>
         <button data-act="look" aria-label="${esc(lookTitle(this._hass))}" title="${esc(lookTitle(this._hass))}">🎨</button>${this.data && this.admin ? `<button data-act="settings" aria-label="${this.t("settings")}">⚙️</button>` : ""}</header>
-      <nav>${["now", "usage", "history"].map((k) => `<button class="${this.tab === k ? "on" : ""}" data-act="tab" data-id="${k}" aria-pressed="${this.tab === k}">${this.t(k)}</button>`).join("")}</nav>
+      <nav>${["now", "live", "usage", "history"].map((k) => `<button class="${this.tab === k ? "on" : ""}" data-act="tab" data-id="${k}" aria-pressed="${this.tab === k}">${this.t(k)}</button>`).join("")}</nav>
       <main>${body}</main></div>`;
+    if (this.data && this.tab === "live") liveNumbers(this);
   }
 
   get danish() {
@@ -954,6 +981,12 @@ class WattMatePanel extends Base {
       this.tab = id;
       this.draw();
     } else if (act === "settings") this.settings();
+    else if (act === "live-choose") liveForm(this);
+    else if (act === "live-off") {
+      this.liveOff = !this.liveOff;
+      el.setAttribute("aria-expanded", this.liveOff);
+      liveNumbers(this);
+    } else if (act === "live-info") this.dispatchEvent(new CustomEvent("hass-more-info", { bubbles: true, composed: true, detail: { entityId: id } }));
     else if (act === "usage-add") usageAdd(this);
     else if (act === "usage-choose") usageForm(this);
     else if (act === "flows") flowsForm(this);

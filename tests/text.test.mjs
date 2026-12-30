@@ -1,13 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { measure } from "../custom_components/wattmate/frontend/live.js";
 import { KINDS, TEXT, say } from "../custom_components/wattmate/frontend/text.js";
 
 const root = new URL("../custom_components/wattmate/", import.meta.url);
 const read = (name) => fs.readFileSync(new URL(name, root), "utf8");
 
 test("alle tekster findes på begge sprog og bliver brugt", () => {
-  const code = ["wattmate", "price", "usage"].map((f) => read(`frontend/${f}.js`)).join("");
+  const code = ["wattmate", "price", "usage", "live"].map((f) => read(`frontend/${f}.js`)).join("");
   for (const [key, pair] of Object.entries(TEXT)) {
     assert.equal(pair.length, 2, key);
     assert.ok(pair.every(Boolean), key);
@@ -22,6 +23,16 @@ test("alle tekster findes på begge sprog og bliver brugt", () => {
 test("slags og typiske tal er de samme som i Python", () => {
   const rows = [...read("book.py").matchAll(/^ {4}"(\w+)": \(([\d., ]+)\),$/gm)].map((m) => [m[1], m[2].split(",").map(Number)]);
   assert.deepEqual(rows, Object.entries(KINDS).map(([k, v]) => [k, v.slice(3)]));
+});
+test("live: rækkefølge, rest og slukkede enheder", () => {
+  const s = (state, unit_of_measurement = "W") => ({ state, attributes: { unit_of_measurement } });
+  const rows = ["a", "b", "c", "d"].map((id) => ({ id }));
+  const found = measure(rows, { a: s("20"), b: s("1.5", "kW"), c: s("unavailable"), d: s("-3") }, 2000);
+  assert.deepEqual(found.all.map((r) => [r.id, r.watts]), [["b", 1500], ["a", 20], ["d", 0], ["c", null]]);
+  assert.deepEqual([found.sum, found.on, found.rest, found.top], [1520, 2, 480, 1500]);
+  assert.equal(measure(rows, {}, null).rest, null);
+  assert.equal(measure([], {}, 5).rest, 5);
+  assert.equal(measure(rows, { a: s("20") }, 5).rest, 0); // målerne melder ikke på samme tid
 });
 test("fejlkoder har en tekst", () => {
   for (const file of ["book.py", "__init__.py", "coordinator.py"]) for (const [, key] of read(file).matchAll(/BookError\("(\w+)"\)/g)) assert.ok(TEXT[`e_${key}`], key);

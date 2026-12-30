@@ -27,6 +27,7 @@
 - 🍽️ **The dishwasher in one tap.** Tap *Add it* and it's set up. You then get buttons such as *Start at 01:00* with the price on them, the cheapest on top. Under *Another time* you choose yourself, and say when it must be done. You see the price of the cheapest time at night, in the morning, afternoon and evening, and for every half hour of the next day. Bosch, Siemens and others with Home Connect are found by themselves.
 - ⭐ **Your favourite programme** is always used. *See all programmes* shows time, power and cost for each one.
 - 🔎 **Estimates for your own model.** Home Connect reports the model number, and WattMate finds the maker's EU datasheet by itself (Bosch, Siemens, Neff and Gaggenau). Eco is the datasheet's figure, and the other programmes are estimates based on it. For other brands you can enter the number from the energy label.
+- 📡 **Live.** See what each device uses right now, in watts and cost per hour. The one using the most is at the top, and the figures update by themselves. If WattMate knows the house meter, you also see how much the rest of the house uses. Devices that measure watts are added by themselves, and you can turn off those you don't want to see.
 - 🧾 **Power used in kWh and money** for the whole house and every device with a meter: today, 24 hours, 7 and 30 days, 3, 6 and 12 months. Choose what to show. What you turn off is still counted.
 - 📅 **Month by month.** See what each month has cost over the past year, and how much more or less this month will be.
 - 🚨 **A message when the bill gets too high.** Enter the most your electricity may cost per month under the cogwheel. You're told when the month looks like ending above it.
@@ -96,7 +97,7 @@ If your sensor only has the raw price, enter VAT, fee and grid tariff under *VAT
 - A machine counts as running above 10 watts, and as done when it has used nothing for some minutes. Both can be changed.
 - After the first measured run WattMate uses the machine's own consumption, including when in the run it uses the most.
 
-- At the top of the *Usage* page is **the bill**: power so far, an estimate for the whole month, and last month. The deal's subscription is included, and the grid company's can be entered under the cogwheel. *Compare deals* shows what the cheapest hourly-priced deals would cost with your usage.
+- At the top of the *Usage* page is **the bill**: power so far, an estimate for the whole month, and last month. The deal's subscription is included, and the grid company's can be entered under the cogwheel. *Compare deals* shows what the cheapest hourly-priced deals would cost with your usage. Have you had an offer? Enter its fixed price or surcharge, and see month by month what your own use would have cost with that deal.
 - The *Usage* page uses Home Assistant's own statistics. Devices from the energy dashboard are there from the start, and you add the rest with *Add device*. The figures only go back as far as Home Assistant has measured.
 
 ## Actions

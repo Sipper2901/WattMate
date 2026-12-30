@@ -23,8 +23,9 @@ from homeassistant.helpers.event import async_track_state_change_event, async_tr
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from . import appliance, battery, copies, danish, house, hub, mates, post, problems, water
+from . import appliance, battery, bid, copies, danish, house, hub, mates, post, problems, water
 from .book import AHEAD, APPLIANCE, Book, BookError, flat
+from .book import _number as number
 from .const import (
     BACKUP,
     DOMAIN,
@@ -41,7 +42,7 @@ from .prices import QUARTER, Prices, floor, read
 from .sheet import LIKELY, MAKERS, clean, fetch
 from .speak import Speak
 from .undo import Undo
-from .usage import Usage, big_days, growing, house_day, overview, running_water
+from .usage import Usage, big_days, growing, house_day, house_hours, overview, running_water
 
 _LOGGER = logging.getLogger(__name__)
 NORDPOOL = "nordpool:"  # Home Assistants egen Nord Pool har ingen liste i sensoren
@@ -1219,7 +1220,10 @@ class WattMate:
             _LOGGER.debug("Priserne kunne ikke hentes: %s", err)
             return
         if deal == self.book.settings["deal"]:  # aftalen kan være skiftet imens
+            before = self.book.rates
             self._got(slots, parts, spread)
+            if self.book.rates is not before:
+                await self.store.async_save(self.book.dump())
             self.tell()
             await self._tell_change()
 
@@ -1484,6 +1488,9 @@ class WattMate:
     def _got(self, slots: Any, parts: Any, spread: float) -> None:
         self._raw.update(slots)
         self._parts.update(parts)
+        today = self.now.astimezone(self.zone).date()
+        rates = bid.rates(self._parts, today, self.zone)
+        self.book.rates = bid.keep(self.book.rates, today, rates)
         end = max(slots) + QUARTER
         self._again = danish.next_try(self.now.astimezone(self.zone), end, spread)
         self._use()
@@ -1901,6 +1908,37 @@ class WattMate:
                 kwh, guess = used * 30 / min(30, days), False
         firms = (await self.firms(area))["companies"]
         return {**danish.compare(firms, deal, kwh), "guess": guess}
+
+    async def bid(self, raw: dict[str, Any]) -> dict[str, Any]:
+        """Et tilbud på en elaftale, regnet med det, huset har brugt."""
+        deal = self.book.settings["deal"]
+        if not deal or self.book.settings["price"] != danish.SOURCE:
+            raise BookError("deal")
+        parts = list(self._parts.values())
+        if not parts or not self.book.rates:
+            raise BookError("net")
+        hourly = raw.get("kind") != "fixed"
+        price, monthly = number(raw.get("price"), -1 if hourly else 0, 20), raw.get("monthly")
+        if price is None:
+            raise BookError("number")
+        if hourly and (deal["own"] is not None or bid.fixed(parts)):
+            raise BookError("bid_fixed")  # så ved vi ikke, hvad timepriserne var
+        now = self.now.astimezone(self.zone)
+        extra = sum(p["supplier"] for p in parts) / len(parts) + deal["extra"]
+        found = bid.compare(
+            *await house_hours(self.usage, self.house, self.prices.slots, now),
+            self.book.rates,
+            {"extra": extra, "monthly": deal["monthly"]},
+            {
+                "fixed": None if hourly else price,
+                "extra": price if hourly else 0,
+                "monthly": number(monthly, 0, 5000) or 0,
+            },
+            now,
+        )
+        if found is None:
+            raise BookError("bid_data")
+        return found
 
     def _parts_of_day(
         self, times: list[dict[str, Any]], best: datetime | None

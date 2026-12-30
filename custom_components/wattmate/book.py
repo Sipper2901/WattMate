@@ -10,7 +10,7 @@ from copy import deepcopy
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
 
-from . import danish
+from . import bid, danish
 from .const import FLOWS
 from .prices import QUARTER, Prices, floor, within
 
@@ -90,6 +90,7 @@ SETTINGS: dict[str, Any] = {
     "budget": 0.0,  # så meget må strømmen koste om måneden, før der bliver sagt til
     "limit": 0.0,  # så mange kW må der højst bruges på én gang
     "cheap_to": None, "dear_from": None,  # egne grænser i kr. pr. kWh. None = efter dagen
+    "live": [],  # enheder, man selv har slået til eller fra på siden Live: {"id", "name", "show"}
     "meters": [],  # enheder på siden med forbrug: {"id", "name", "show"}
     "periods_house": list(PERIODS), "periods_each": ["day", "week", "month"],
     "flows": [],  # vand og varme: {"id", "kind", "name", "show", "price", "fee", "night",
@@ -328,6 +329,8 @@ class Book:
         self.runs: list[dict[str, Any]] = data.get("runs") or []
         self.settings: dict[str, Any] = {**SETTINGS, **(data.get("settings") or {})}
         self.paused = bool(data.get("paused"))  # vi er på rejse, så intet starter af sig selv
+        # Net og afgifter, som de var fra en bestemt dag (se bid.py)
+        self.rates: list[list[Any]] = data.get("rates") or []
         self.news = str(data.get("news") or "")  # den dag, der sidst er sagt nye tariffer om
         # Vand, der løber om natten: {måler: {"since", "told", "litres"}}
         self.leaks: dict[str, dict[str, Any]] = data.get("leaks") or {}
@@ -382,6 +385,7 @@ class Book:
             "settings": self.settings,
             "saved": self.saved,
             "paused": self.paused,
+            "rates": self.rates,
             "news": self.news,
             "leaks": self.leaks,
             "free": self.free,
@@ -422,6 +426,7 @@ class Book:
             for month, row in raw.saved.items():
                 if re.fullmatch(r"\d{4}-\d\d", month):
                     book.saved[month] = [_number(row[i], -1e6, 1e6) or 0.0 for i in (0, 1)]
+            book.rates = bid.read(raw.rates)
             tariffs = [
                 {**t, "from": _time_text(t["from"]), "to": _time_text(t["to"])}
                 for t in raw.settings["tariffs"]
@@ -435,6 +440,7 @@ class Book:
         """Bogen er hentet fra en backup, men det, der kører, er nu og ikke dengang."""
         self.paused = old.paused
         # Det, der allerede er sagt til om, skal ikke siges igen
+        self.rates = old.rates or self.rates
         self.news, self.free, self.big = old.news, old.free, old.big
         self.over, self.overs, self.grown = old.over, old.overs, old.grown
         quiet = {f["id"] for f in self.settings["flows"] if not f["night"]}
@@ -1084,6 +1090,10 @@ class Book:
             if not isinstance(raw["meters"], list) or len(raw["meters"]) > 60:
                 raise BookError("invalid")
             new["meters"] = list({m["id"]: m for m in map(_meter, raw["meters"])}.values())
+        if "live" in raw:
+            if not isinstance(raw["live"], list) or len(raw["live"]) > 300:
+                raise BookError("invalid")
+            new["live"] = list({m["id"]: m for m in map(_meter, raw["live"])}.values())
         if "flows" in raw:
             if not isinstance(raw["flows"], list) or len(raw["flows"]) > 30:
                 raise BookError("invalid")

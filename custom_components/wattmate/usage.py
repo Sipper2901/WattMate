@@ -633,6 +633,17 @@ async def overview(
     }
 
 
+async def house_hours(
+    usage: Usage, house: str, slots: Mapping[datetime, float], now: datetime
+) -> tuple[Hours, dict[float, float]]:
+    """Husets forbrug og prisen i hver time, så langt tilbage de kendes."""
+    grid, costs, _ = await energy_overview(usage.hass)
+    grid, own = grid or [house] * bool(house), price_sensor(usage.hass)
+    found = await usage.hours([*grid, *costs, own], now)
+    whole, spent = (add(found.get(x, {}) for x in ids) for ids in (grid, costs))
+    return whole, past_prices(_sensor_only(found.get(own, {}), now), slots, spent, whole)
+
+
 async def house_day(usage: Usage, house: str, now: datetime) -> dict[int, float]:
     """Husets forbrug time for time på en almindelig dag. Tom, når der ikke er en måler."""
     grid, _, _ = await energy_overview(usage.hass)
