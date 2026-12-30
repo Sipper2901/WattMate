@@ -52,7 +52,11 @@
 - 💾 **Export and import.** Download everything as one file under the cog, and import it again here or in another Home Assistant.
 - 🎨 **Your own look.** Tap the palette at the top and choose colour, style and light or dark. It follows you on every screen.
 
+Compare two appliances in the cost calculator using annual consumption, average price per kWh and replacement cost. The simple payback estimate assumes constant electricity prices and excludes other costs.
+
 ## ✨ All Mate apps in one
+
+Open **✨ → Customize home** to choose favorites, large text, simple view, today’s schedule and monthly savings. These settings apply across updated Mate apps for your account in this browser. Simple view puts remaining shortcuts under **All tools**. Use **Reset layout** to return to defaults.
 
 Tap ✨ at the top. The menu is the same in all seven apps and only shows what your apps can use.
 
