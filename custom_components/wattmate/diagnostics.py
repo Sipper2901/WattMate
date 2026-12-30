@@ -30,8 +30,8 @@ CODES = {
 # Her er nøglen et id eller noget, man selv har skrevet
 ROWS = {
     "bins", "cards", "cases", "cl", "codes", "contracts", "crafts", "drinks", "had", "jobs",
-    "known", "lessons", "lists", "loose", "machines", "mails", "notes", "packed", "parcels",
-    "placed", "printers", "ratings", "replies", "spools", "tasks", "things",
+    "known", "lessons", "lists", "loose", "machines", "mails", "notes", "orders", "packed",
+    "parcels", "placed", "printers", "ratings", "replies", "spools", "tasks", "things",
 }  # fmt: skip
 # Kun om det er udfyldt, for selv tallene kan sige noget om, hvem man er
 HIDE = {
