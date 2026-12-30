@@ -92,6 +92,7 @@ SETTINGS: dict[str, Any] = {
     "flows": [],  # vand og varme: {"id", "kind", "name", "show", "price", "fee", "night",
     # "watch", "drain", "source", "budget"}
     "green": "",  # hvad der er den bedste tid: "" = billigst, "mix" = begge dele, "green" = CO₂
+    "grow": True,  # sig til, når der bliver brugt mere hele døgnet
     "free": True, "free_to": None,  # sig til, når prisen er under så meget. None = appens grænse
     "battery": None,  # husbatteriet: {"size", "power", "loss", "keep", "wear", "sensor"}
     "colors": [],  # egne farver til billig, mellem og dyr. Tom = appens
@@ -335,6 +336,8 @@ class Book:
         self.over = str(data.get("over") or "")
         # Det samme for vand og varme: {måleren: "2026-12 about"}
         self.overs: dict[str, str] = data.get("overs") or {}
+        # Det, der er sagt til om, som bruger mere hele døgnet: {måleren: [watt, dagen]}
+        self.grown: dict[str, list[Any]] = data.get("grown") or {}
         self.levels: dict[str, float] = {}  # bilens batteri lige nu i procent. Gemmes ikke
         for key, machine in self.machines.items():
             for name, empty in (
@@ -379,6 +382,7 @@ class Book:
             "big": self.big,
             "over": self.over,
             "overs": self.overs,
+            "grown": self.grown,
         }
 
     # --- backup ----------------------------------------------------------------------------
@@ -855,6 +859,19 @@ class Book:
         """Det er i orden. Fra nu af er det nye forbrug det normale."""
         self.machine(key).update(odd=None, calm=_iso(now))
 
+    def more_always(self, found: Mapping[str, tuple[str, float, float]], today: date) -> list[str]:
+        """De målere, der skal siges til om. Det samme bliver kun sagt igen, når det er vokset."""
+        # Efter fem uger er det, der blev sagt til om, selv blevet det, der sammenlignes med
+        old = (today - timedelta(days=35)).isoformat()
+        self.grown = {k: row for k, row in self.grown.items() if row[1] > old}
+        new = [
+            k for k, (_, watts, before) in found.items()
+            if k not in self.grown
+            or watts - self.grown[k][0] >= max(30, (self.grown[k][0] - before) / 2)
+        ]  # fmt: skip
+        self.grown |= {k: [found[k][1], today.isoformat()] for k in new}
+        return new
+
     def too_much(self, bill: Mapping[str, Any] | None, flow: str = "") -> tuple[str, float] | None:
         """("over" eller "about", beløbet), når regningen er for høj. Kun nyt bliver sagt.
         flow er måleren af vand eller varme. Uden den er det strømmen.
@@ -1012,7 +1029,7 @@ class Book:
             new["extra"] = _number(raw["extra"], -100, 100) or 0.0
         if "vat" in raw:
             new["vat"] = _number(raw["vat"], 0, 100) or 0.0
-        for name in ("voice", "solar", "free"):
+        for name in ("voice", "solar", "free", "grow"):
             if name in raw:
                 new[name] = raw[name] is True
         tops = {"sell": 100, "base": 20_000, "limit": 100, "fees": 10_000, "budget": 100_000}
