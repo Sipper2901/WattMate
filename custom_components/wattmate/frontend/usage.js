@@ -184,7 +184,10 @@ export const waterPrice = async (app, i, id, el) => {
   if (!found || !place.isConnected) return;
   app.dialog.querySelector(`#w_hits_${i}`).innerHTML = "";
   const name = (p) => [p.name, p.area].filter(Boolean).join(", ");
+  // Hver måler har sit eget svar, så to søgninger i det samme vindue ikke bytter pris
+  app.waterFound[i] = found;
   app.useWater = (at, n) => {
+    const found = app.waterFound[at];
     const p = found.prices[n];
     const box = app.dialog.querySelector(`#w_out_${at}`);
     const f = box.closest("form").elements;
@@ -210,6 +213,7 @@ export const flowsForm = (app) => {
     ${other.length ? `<h3>${app.t("f_found")}</h3>${other.map((f, i) => line(f, flows.length + i, false)).join("")}` : `<p class="sub">${app.t("f_nomore")}</p>`}
     <p class="err" role="alert"></p><div class="acts"><button class="btn go">${app.t("save")}</button><button class="btn" type="button" data-act="close">${app.t("cancel")}</button></div></form>`);
   app.waterSource = flows.map((f) => f.source);
+  app.waterFound = {};
   app.dialog.querySelector("form").addEventListener("keydown", (e) => {
     if (e.key !== "Enter" || e.target.type !== "search") return;
     e.preventDefault(); // søg i stedet for at gemme

@@ -64,6 +64,9 @@ def test_regningen() -> None:
     assert usage.bill(few, dict.fromkeys(few, 2.0), 0, now)["about"] is None
     assert usage.bill(used, {}, 0, now)["about"] is None
     assert usage.bill({}, {}, 0, now) is None
+    # Solceller: der er næsten intet købt i de få timer, hvor prisen kendes
+    sunny = {**used, max(used): 0.0002}
+    assert usage.bill(sunny, {max(used): 2.0}, 0, now)["about"] is None
 
 
 def test_pris_fra_foer_wattmate() -> None:

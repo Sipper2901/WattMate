@@ -410,6 +410,8 @@ class Book:
                 if not ROW_ID.match(key):
                     raise BookError("backup")
                 new = book.machines[key] = book.machines.pop(book.save_machine(row))
+                if calm := machine["calm"]:
+                    new["calm"] = _iso(datetime.fromisoformat(calm))
                 new["total"] = {
                     "runs": int(_number(machine["total"]["runs"], 0, 1e7) or 0),
                     "hours": _number(machine["total"]["hours"], 0, 1e7) or 0.0,
@@ -433,13 +435,19 @@ class Book:
         # Det, der allerede er sagt til om, skal ikke siges igen
         self.news, self.free, self.big = old.news, old.free, old.big
         self.over, self.overs, self.grown = old.over, old.overs, old.grown
+        quiet = {f["id"] for f in self.settings["flows"] if not f["night"]}
+        self.leaks = {k: row for k, row in old.leaks.items() if k not in quiet}
         for key, machine in self.machines.items():
             if (now := old.machines.get(key)) is None:
                 continue
             if machine["meter"] == now["meter"]:
                 machine["run"], machine["last"] = now["run"], now["last"]
+                machine["calm"] = now["calm"] or machine["calm"]
+                machine["odd"] = now["odd"] if machine["watch"] else None
             if machine["starter"] == now["starter"]:
                 machine["plan"], machine["cycle"] = now["plan"], now["cycle"]
+                machine["charging"] = now["charging"]  # ellers stopper bilen ikke ved målet
+            machine["told"] = now["told"]
 
     def add_missing(self, other: Book) -> None:
         """Tag det med fra en backup, som ikke er her i forvejen. Intet bliver ændret."""
@@ -952,7 +960,7 @@ class Book:
             if watts > TOP:
                 return None
             return self._active(machine, now, watts, used, prices)
-        if time <= GAP / timedelta(hours=1) and 0 <= last["value"] <= TOP:
+        if 0 <= time <= GAP / timedelta(hours=1) and 0 <= last["value"] <= TOP:
             used = last["value"] / 1000 * time
         return self._active(machine, now, value, used, prices)
 
@@ -981,7 +989,9 @@ class Book:
             run["kwh"] += used
             known = price is not None and run["cost"] is not None
             run["cost"] = run["cost"] + used * price if known else None
+            # Uret kan være stillet tilbage, og noget, der altid er tændt, må ikke fylde uden ende
             i = int((now - datetime.fromisoformat(run["start"])) / QUARTER)
+            i = min(max(i, 0), MAX_SHAPE - 1)
             run["shape"] += [0.0] * (i + 1 - len(run["shape"]))
             run["shape"][i] += used
         if on:

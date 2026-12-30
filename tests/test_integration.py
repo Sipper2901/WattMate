@@ -5,7 +5,7 @@ from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
-from homeassistant.core import SupportsResponse
+from homeassistant.core import SupportsResponse, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
@@ -123,7 +123,7 @@ async def test_maaler_i_kw(hass, entry, freezer) -> None:
     mate = entry.runtime_data
     prices(hass)
     done, sent = [], async_mock_service(hass, "notify", "mobile_app_a")
-    hass.bus.async_listen(EVENT_DONE, lambda e: done.append(e.data))
+    hass.bus.async_listen(EVENT_DONE, callback(lambda e: done.append(e.data)))
     mate.book.set_settings({"price": "sensor.elpris", "phones": ["mobile_app_a"]})
     mate.book.save_machine({"name": "Ovn", "meter": "sensor.ovn", "tell": True, "pause": 5})
     await mate.changed()

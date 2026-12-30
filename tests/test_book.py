@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from custom_components.wattmate.book import Book, BookError, flat
+from custom_components.wattmate.book import MAX_SHAPE, Book, BookError, flat
 from custom_components.wattmate.prices import QUARTER, Prices
 
 DK = ZoneInfo("Europe/Copenhagen")
@@ -264,3 +264,55 @@ def test_backup_afbryder_ikke_det_der_er_i_gang() -> None:
     new.machines[key].update(meter="sensor.en_anden", starter="switch.x")
     new.go_on(book)
     assert new.machines[key]["plan"] is None and new.machines[key]["run"] is None
+
+
+def test_backup_glemmer_ikke_det_der_er_sagt() -> None:
+    """Bilen stopper stadig ved sit mål, og det, man har sagt ja til, bliver der ikke spurgt om."""
+    book, now = Book(), datetime(2026, 12, 28, 12, tzinfo=UTC)
+    raw = {
+        "name": "Bil",
+        "kind": "car",
+        "meter": "sensor.bil",
+        "starter": "switch.lader",
+        "watch": True,
+    }
+    key = book.save_machine(raw)
+    odd = {"since": now.isoformat(), "usual": 1.0, "more": 40}
+    book.calm(key, now)
+    book.machines[key].update(charging=True, odd=odd)
+    flow = {"id": "sensor.vand", "kind": "water"}
+    book.set_settings({"flows": [flow]})
+    book.leak("sensor.vand", 60, now.date())
+    data = book.dump()
+    assert Book.restore(data).machines[key]["calm"] == now.isoformat()
+    assert not Book.restore(data).machines[key]["charging"]  # filen kan være gammel
+    new = Book.restore(data)
+    new.go_on(book)
+    assert new.machines[key]["charging"] and new.machines[key]["odd"] == odd
+    assert not new.leak("sensor.vand", 60, now.date())
+    data["machines"][key]["calm"] = "i går"
+    with pytest.raises(BookError, match="backup"):
+        Book.restore(data)
+
+
+def test_uret_bliver_stillet_tilbage_midt_i_en_koersel() -> None:
+    """En lille computer uden ur kan rette tiden baglæns. Det må ikke give minus eller en fejl."""
+    book = Book()
+    key = book.save_machine({"name": "Vask", "meter": "sensor.w"})
+    book.measure(key, 2000, False, PRICES, DAY + timedelta(hours=2))
+    for back in (0, 1, 2):  # minutter efter, at uret sprang en time tilbage
+        book.measure(key, 2000, False, PRICES, DAY + timedelta(hours=1, minutes=back))
+    going = book.machines[key]["run"]
+    assert going["kwh"] == pytest.approx(2 * 2 / 60) and sum(going["shape"]) == going["kwh"]
+
+
+def test_noget_der_altid_er_taendt_fylder_ikke_mere_og_mere() -> None:
+    book = Book()
+    key = book.save_machine({"name": "Router", "meter": "sensor.w"})
+    for day in range(60):
+        for minute in (0, 1):
+            at = DAY + timedelta(days=day, minutes=minute)
+            book.measure(key, 100, False, PRICES, at)
+    going = book.machines[key]["run"]
+    assert len(going["shape"]) == MAX_SHAPE
+    assert sum(going["shape"]) == pytest.approx(going["kwh"])
