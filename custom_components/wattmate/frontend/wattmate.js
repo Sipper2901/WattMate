@@ -914,7 +914,7 @@ class WattMatePanel extends Base {
     if (this.data && this.tab === "live" && Date.now() - this.liveAt > 3e5) this.loadLive();
     this.main.innerHTML = `<div class="page"><header>
         <button data-act="menu" aria-label="${this.t("menu")}">☰</button><h1>⚡ WattMate</h1>
-        <button data-act="planner" aria-label="${this.lang ? "Energy budget" : "Energibudget"}" title="${this.lang ? "Energy budget" : "Energibudget"}">📋</button>
+        <button data-act="planner" ${this.data ? "" : "disabled"} aria-label="${this.lang ? "Energy budget" : "Energibudget"}" title="${this.lang ? "Energy budget" : "Energibudget"}">📋</button>
         <button data-act="hub" aria-label="${esc(hubTitle(this._hass))}" title="${esc(hubTitle(this._hass))}">✨</button>
         <button data-act="look" aria-label="${esc(lookTitle(this._hass))}" title="${esc(lookTitle(this._hass))}">🎨</button>${this.data && this.admin ? `<button data-act="settings" aria-label="${this.t("settings")}">⚙️</button>` : ""}</header>
       <nav>${["now", "live", "usage", "history"].map((k) => `<button class="${this.tab === k ? "on" : ""}" data-act="tab" data-id="${k}" aria-pressed="${this.tab === k}">${this.t(k)}</button>`).join("")}</nav>

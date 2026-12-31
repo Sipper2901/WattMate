@@ -18,6 +18,7 @@ export function openPlanner(app) {
   node(box,"p",t("Starter med registrerede kørsler. Indtast husets samlede tal for en hel regning. Samme daglige gennemsnit resten af måneden.","Starts with recorded runs. Enter household totals for a full bill. Assumes the same daily average."));
   const energy=input(box,t("kWh indtil nu","kWh so far"),month.kwh,"number");
   const cost=input(box,t("Forbrug i penge indtil nu","Energy cost so far"),month.cost,"number");
+  cost.min="-10000000";
   const fixed=input(box,t("Faste månedlige gebyrer","Monthly fees"),0,"number");
   live(box,()=> (+energy.value*days/date[2]).toFixed(1)+" kWh · "+app.money(+cost.value*days/date[2]+ +fixed.value));
   const history=section(t("Stigninger de sidste 7 døgn mod ugen før","Increases over the preceding week"));
