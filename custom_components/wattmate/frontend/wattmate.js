@@ -1,3 +1,4 @@
+import { openPlanner } from "./planner.js";
 // WattMates side og kort. Al data kommer fra Home Assistant; her bliver det kun vist.
 import { dress, follow, lookCss, lookOf, lookTitle, on, openLook, wear } from "./look.js";
 import { hubTitle, offerUndo, openHub } from "./hub.js";
@@ -913,6 +914,7 @@ class WattMatePanel extends Base {
     if (this.data && this.tab === "live" && Date.now() - this.liveAt > 3e5) this.loadLive();
     this.main.innerHTML = `<div class="page"><header>
         <button data-act="menu" aria-label="${this.t("menu")}">☰</button><h1>⚡ WattMate</h1>
+        <button data-act="planner" aria-label="${this.lang ? "Energy budget" : "Energibudget"}" title="${this.lang ? "Energy budget" : "Energibudget"}">📋</button>
         <button data-act="hub" aria-label="${esc(hubTitle(this._hass))}" title="${esc(hubTitle(this._hass))}">✨</button>
         <button data-act="look" aria-label="${esc(lookTitle(this._hass))}" title="${esc(lookTitle(this._hass))}">🎨</button>${this.data && this.admin ? `<button data-act="settings" aria-label="${this.t("settings")}">⚙️</button>` : ""}</header>
       <nav>${["now", "live", "usage", "history"].map((k) => `<button class="${this.tab === k ? "on" : ""}" data-act="tab" data-id="${k}" aria-pressed="${this.tab === k}">${this.t(k)}</button>`).join("")}</nav>
@@ -1006,6 +1008,7 @@ class WattMatePanel extends Base {
       if (!this.openFlows.delete(id)) this.openFlows.add(id);
       this.draw();
     }
+    else if (act === "planner") openPlanner(this);
     else if (act === "hub") openHub(this._hass);
     else if (act === "new-machine") this.machineForm({});
     else if (act === "add-found") {
