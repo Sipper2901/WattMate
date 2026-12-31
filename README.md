@@ -208,3 +208,9 @@ Vælg **Vis først** eller **Skjul typen** i planlæggeren. Valg huskes lokalt p
 ### Flyt din visning
 
 Under **Kom i gang → Flyt eller nulstil visning** kan du hente genveje, tilstand, tekststørrelse og kontrast til en JSON-fil. Indlæs den i samme app på en anden enhed. Filen indeholder ingen lister eller bruger-id'er. Et skift eller en nulstilling kan fortrydes, mens planlæggeren er åben.
+
+## Planlægger og personlige data
+
+Du kan vælge at synkronisere visning og familieprofiler på tværs af enheder på din egen konto. Listen med kaldenavne, interesser og smag er fælles for Mate-appene for samme bruger. Kladder til listefelter gemmes i browseren. Under **Lokal sikkerhedskopi** kan du eksportere og gendanne en enkelt liste. Filen indeholder privat tekst. Gendannelse slår listesynkronisering fra.
+
+Angiv periode og engangsudgift under **Hvad kan jeg spare?**. Se skøn for kWh, nettobesparelse og tilbagebetalingstid ved uændret elpris.

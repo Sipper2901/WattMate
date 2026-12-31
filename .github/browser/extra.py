@@ -8,6 +8,7 @@ import os
 import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 IDENT = "0a3f5089-2a5b-32b8-e044-0003ba298018"
 ANSWER = """(prices) => {
@@ -162,6 +163,10 @@ async def car(page: Any, house: Any, base: str, shot: Any) -> None:
     await page.locator("dialog[open]").wait_for(state="hidden")
     trip = page.locator("[data-act=tour]")
     await trip.click()
+    # Før kl. 7 ligger næste planlagte afgang stadig i dag.
+    now = datetime.now(ZoneInfo("Europe/Copenhagen"))
+    departure = now.date() + timedelta(days=int(now.hour >= 7))
+    await page.locator("[name=day]").select_option(departure.isoformat())
     await page.locator("[name=at]").fill("09:30")
     await page.locator("[name=target]").fill("100")
     await shot("watt-bil-tur")
