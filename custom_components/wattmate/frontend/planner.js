@@ -31,19 +31,28 @@ export function unusual(runs,now) {
   return out.sort((a,b)=>b.extra-a.extra)[0];
 }
 
+export function example(da) {
+  const t=(dk,en)=>da?dk:en;
+  const h={states:{},user:{id:"example"},config:{time_zone:"UTC"}};
+  const today="2028-04-03";
+
+  return {sample:true,_hass:h,lang:!da,money:n=>n.toFixed(2)+" kr.",data:{month:{kwh:15,cost:30},price:2,now:today+"T12:00:00Z",
+    runs:[1.6,1,1,1].map((kwh,i)=>({name:t("Vask","Laundry"),start:new Date(Date.parse(today)-i*86400000).toISOString(),kwh}))}};
+}
+
 export function openPlanner(app) {
   const h=app._hass, {month,runs,price,now}=app.data;
-  const {section,t,input,live,node,advice}=panel(h,app.lang?"Energy budget":"Energibudget",!app.lang);
+  const {section,t,input,live,node,advice}=panel(h,app.lang?"Energy budget":"Energibudget",!app.lang, {app:"WattMate",sample:!!app.sample,start:["Registrér kørsler og tilføj en elpris for at se sparemuligheder.","Record runs and add a power price to see saving opportunities."],help:["Prøv én kørsel mindre pr. uge. Prognosen forudsætter uændret pris og forbrugsmønster.","Try one less run per week. Forecasts assume a constant rate and usage pattern."],demo:danish=>openPlanner(example(danish))});
   const date=new Date(now).toLocaleDateString("sv-SE",{timeZone:h.config?.time_zone}).split("-").map(Number);
   const days=new Date(date[0],date[1],0).getDate();
-  const box=section(t("Månedsprognose","Month forecast"));
+  const box=section(t("Månedsprognose","Month forecast"),"box");
   node(box,"p",t("Starter med registrerede kørsler. Indtast husets samlede tal for en hel regning. Samme daglige gennemsnit resten af måneden.","Starts with recorded runs. Enter household totals for a full bill. Assumes the same daily average."));
   const energy=input(box,t("kWh indtil nu","kWh so far"),month.kwh,"number");
   const cost=input(box,t("Forbrug i penge indtil nu","Energy cost so far"),month.cost,"number");
   cost.min="-10000000";
   const fixed=input(box,t("Faste månedlige gebyrer","Monthly fees"),0,"number");
   live(box,()=> (+energy.value*days/date[2]).toFixed(1)+" kWh · "+app.money(+cost.value*days/date[2]+ +fixed.value));
-  const history=section(t("Stigninger de sidste 7 døgn mod ugen før","Increases over the preceding week"));
+  const history=section(t("Stigninger de sidste 7 døgn mod ugen før","Increases over the preceding week"),"history");
   const rows=trend(runs,Date.parse(now));
   const odd=unusual(runs,Date.parse(now));
   advice("watt",[
@@ -53,7 +62,7 @@ export function openPlanner(app) {
   node(history,"p",t("Kun viste kørsler, inkl. skøn. Manglende kørsler tæller som nul.","Listed runs only, including estimates. Missing runs count as zero."));
   for(const [name,n] of rows) node(history,"p",name+" +"+n.toFixed(2)+" kWh");
   if(!rows.length) node(history,"p",t("Ingen registreret stigning.","No recorded increase."));
-  const sim=section(t("Hvad kan jeg spare?","How much can I save?"));
+  const sim=section(t("Hvad kan jeg spare?","How much can I save?"),"sim");
   const top=runs.find(r=>r.name===rows[0]?.[0]);
   if(top) node(sim,"p",t("Prøv én kørsel mindre med ","Try one less run of ")+top.name);
   const use=input(sim,t("kWh pr. gang","kWh per run"),top?.kwh??1,"number");
