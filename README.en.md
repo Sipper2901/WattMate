@@ -176,3 +176,11 @@ The event `wattmate_run_done` is sent when a machine with a meter is done. There
 - If Home Assistant is off at the planned time, the machine isn't started late. You get a message instead.
 - Only administrators can change machines and settings. Everyone can plan.
 - Machines, consumption and history stay in your home, and you need no account. The model number of a Home Connect machine is sent to the maker's site (BSH) to fetch the datasheet. If you choose a Danish deal, your home's location (rounded to about 100 metres) is sent once to Strømligning to find the grid company, and after that only the grid company and deal when prices are fetched. An address is sent to the Danish address service and isn't saved. If you tap *Find the water price at home*, your home's location (rounded to about 100 metres) is sent to [OpenStreetMap](https://www.openstreetmap.org/copyright) to find the nearest address. Vandrapport.dk gets the address and is asked for the price once a week. That address is saved in your Home Assistant until you change the price yourself.
+
+## Get started with ✨
+
+Select **Get started** to try a fictional day and choose beginner or expert view in the shared menu. Use **Personalize** to adjust it later.
+
+**Together** combines today's agenda, urgent updates and your due PostMate tasks. Link your account to a person to see your tasks. See drinks for planned meals or choose a guest menu. Enter runtime, kWh and a deadline for a WattMate price estimate for cooking or printing. Nothing starts automatically. Check spare part and model name matches manually. FixMate tasks appear in RoomMate rooms linked to the relevant area. Update connected apps for all suggestions.
+
+**My data** can copy your layout, portion samples, models, work list, stock and projects between devices. Compare copies, save a selected list to your account and download it on another device in the same installation. Reopen the list. Transfers are manual and replace the entire selected copy.
