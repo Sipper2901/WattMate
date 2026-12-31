@@ -69,5 +69,12 @@ export function openPlanner(app) {
   const count=input(sim,t("Færre kørsler pr. uge","Runs avoided per week"),1,"number");
   const rate=input(sim,t("Pris pr. kWh","Price per kWh"),price??"","number");
   rate.min="-10000";
-  live(sim,()=>app.money(+use.value*count.value*rate.value*52/12)+t(" pr. måned"," per month"));
+  const months=input(sim,t("Antal måneder","Months"),12,"number");
+  months.min="1";months.max="360";months.step="1";
+  const investment=input(sim,t("Engangsudgift","Upfront expense"),0,"number");
+  live(sim,()=>{
+    const monthly=use.value*count.value*52/12,saving=monthly*rate.value;
+    return [app.money(saving)+t(" pr. måned"," per month"),(months.value*monthly).toFixed(1)+" kWh",t("Netto ","Net ")+app.money(months.value*saving-investment.value),
+      +investment.value>0?(saving>0?t("Tilbagebetalt efter måneder · ","Payback in months · ")+Math.ceil(investment.value/saving):t("Ingen tilbagebetaling","No payback")):""].filter(Boolean).join(" · ");
+  });
 }
